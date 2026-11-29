@@ -1,5 +1,14 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-11-29 — Follow-up: folder address-bar synchronization and live evidence conversion
+
+- Production screenshots exposed an incomplete folder-URL fix: the **Copy link** control worked, but the address bar stayed at `/documents`. `handleFolderSelect` made several `setSearchParams` calls in the same event. The later preview/My Submissions cleanup could overwrite the newly selected folder because these router updates do not queue like React state updates.
+- Folder navigation now sets `folder` and removes `preview`/`mine` in one URL update. After initial folder loading, a valid restored/default selection also receives its folder URL. Explicit folder links, document-preview links, and the cross-folder My Submissions view retain their routing behavior.
+- Verification: three focused `Documents.test.tsx` cases passed (remembered-folder URL, folder navigation out of My Submissions, and switching from an explicit folder link); the Vite production build and `git diff --check` passed. On this Node 26 environment, set `NODE_OPTIONS=--no-experimental-webstorage` in the test process environment so Vitest workers inherit it; supplying the flag only to the parent Node command did not avoid the earlier localStorage setup failure. This successful focused run does not establish that the entire library suite passes. No browser after-capture was performed.
+- User-supplied Ubuntu output now confirms migrations 140 and 141 are installed and the inventory SQL executes successfully: 17 evidence folders, 18 saved files in IT / ISO 9001 / Evidences, all eligible for reporting year 2027. No ISO 27001 evidence folder appeared in that inventory.
+- The user then ran apply mode using their active Marwan Elafifi account. Supplied output showed `UPDATE 18`, `INSERT 0 18`, and `COMMIT`, confirming conversion to `SWS-E001-27-9001` through `SWS-E018-27-9001` with audit records. These are user-executed production results; this agent did not connect to the server. A subsequent Already numbered recheck was not supplied.
+- This follow-up URL fix requires rebuilding only `web`; it has no database migration. Pull the new commit, rebuild/recreate `web`, and refresh the browser. The earlier session's pending-state notes below describe the original handoff before these production outputs arrived.
+
 ## 2026-11-29 — Full session: document names, evidence visibility and IDs, dark mode, folder sharing
 
 ### Scope and final user decisions

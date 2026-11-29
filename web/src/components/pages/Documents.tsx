@@ -701,6 +701,19 @@ export function Documents() {
     writeLibraryLocation(LAST_LIBRARY_FOLDER_STORAGE_KEY, directFolderId);
   }, [directFolderId, folders, selectedFolderId]);
 
+  // A remembered/default folder is selected without a click. Publish that
+  // location once loading finishes, while preserving explicit deep links and
+  // the cross-folder My Submissions view.
+  useEffect(() => {
+    if (isLoadingFolders || directFolderId || directPreviewId || showOnlyMySubmissions) return;
+    if (!folders.some((folder) => folder.folderId === selectedFolderId)) return;
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set('folder', selectedFolderId);
+      return next;
+    }, { replace: true });
+  }, [isLoadingFolders, directFolderId, directPreviewId, showOnlyMySubmissions, folders, selectedFolderId, setSearchParams]);
+
   useEffect(() => {
     if (!selectedFolderId) {
       setLibraryShortcuts([]);
@@ -1282,10 +1295,10 @@ export function Documents() {
       // directly to this folder after sign-in, while the normal folder access
       // check still prevents it from revealing anything to an unauthorized user.
       next.set('folder', folderId);
+      next.delete('preview');
+      next.delete('mine');
       return next;
     }, { replace: true });
-    clearPreviewParam();
-    if (showOnlyMySubmissions) clearMySubmissionsFilter();
   };
 
   const copySelectedFolderLink = async () => {

@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { Documents, mergeRefreshedLibraryDocument } from './Documents';
@@ -50,11 +50,17 @@ const authContextValue: AuthContextValue = {
   logout: vi.fn(),
 };
 
+function LibraryLocation() {
+  const location = useLocation();
+  return <output data-testid="library-url">{location.pathname}{location.search}</output>;
+}
+
 function renderDocumentLibrary(initialEntry = '/documents') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <AuthContext.Provider value={authContextValue}>
         <Documents />
+        <LibraryLocation />
       </AuthContext.Provider>
     </MemoryRouter>,
   );
@@ -184,6 +190,32 @@ describe('Document Library', () => {
     renderDocumentLibrary();
 
     expect(await screen.findByRole('button', { name: 'Nested Folder' })).toHaveAttribute('aria-current', 'page');
+    await waitFor(() => expect(screen.getByTestId('library-url')).toHaveTextContent('/documents?folder=nested-folder'));
+  });
+
+  it('keeps the selected folder URL when clearing My Submissions', async () => {
+    const user = userEvent.setup();
+    renderDocumentLibrary('/documents?mine=1');
+
+    await user.click(await screen.findByRole('button', { name: 'Folder 2', exact: true }));
+
+    await waitFor(() => {
+      const url = screen.getByTestId('library-url').textContent ?? '';
+      expect(new URL(url, 'http://localhost').searchParams.get('folder')).toBe('folder-2');
+      expect(new URL(url, 'http://localhost').searchParams.has('mine')).toBe(false);
+    });
+    expect(screen.getByRole('button', { name: 'Folder 2', exact: true })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('updates the folder URL when switching from an explicit folder link', async () => {
+    const user = userEvent.setup();
+    renderDocumentLibrary('/documents?folder=folder-1');
+    await screen.findByRole('button', { name: 'Folder 1', exact: true });
+
+    await user.click(screen.getByRole('button', { name: 'Folder 2', exact: true }));
+
+    await waitFor(() => expect(screen.getByTestId('library-url')).toHaveTextContent('/documents?folder=folder-2'));
+    expect(screen.getByRole('button', { name: 'Folder 2', exact: true })).toHaveAttribute('aria-current', 'page');
   });
 
   it('keeps the folder section responsive next to the document table', async () => {
