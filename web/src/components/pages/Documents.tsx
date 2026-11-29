@@ -2239,6 +2239,7 @@ export function Documents() {
                 selectedDocumentIds={selectedDocumentIds}
                 visibleColumns={visibleColumns}
                 showEvidenceCycle={isEvidenceUploadFolder}
+                showEvidenceTargets={isEvidenceUploadFolder}
                 onSelectedDocumentIdsChange={setSelectedDocumentIds}
                 onDocumentClick={openDocumentPreview}
                 onDownload={handleDownloadDocument}

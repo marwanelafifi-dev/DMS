@@ -210,6 +210,26 @@ public class DocumentsController(
                 .GroupBy(item => item.DocumentId)
                 .ToDictionary(group => group.Key, group => group.Select(item => item.Name).Distinct().Order().ToArray());
 
+            // Evidence descriptions are free text and cannot reliably communicate
+            // which controlled process file the record supports. Return the actual
+            // persisted Evidence Link target so the Evidence folder can show that
+            // relationship directly in its list view.
+            var displayedDocumentIds = documents.Select(document => document.DocumentId).ToList();
+            var evidenceTargetFileNamesByDocument = (await (
+                    from link in context.EvidenceLinks.AsNoTracking()
+                    join relatedDocument in context.Documents.AsNoTracking() on link.RelatedDocumentId equals relatedDocument.DocumentId
+                    join version in context.DocumentVersions.AsNoTracking() on relatedDocument.CurrentVersionId equals (Guid?)version.VersionId into currentVersions
+                    from currentVersion in currentVersions.DefaultIfEmpty()
+                    where displayedDocumentIds.Contains(link.EvidenceDocumentId) && relatedDocument.DeletedAt == null
+                    select new
+                    {
+                        link.EvidenceDocumentId,
+                        FileName = currentVersion == null ? relatedDocument.Title : currentVersion.FileName
+                    })
+                .ToListAsync())
+                .GroupBy(item => item.EvidenceDocumentId)
+                .ToDictionary(group => group.Key, group => group.Select(item => item.FileName).Distinct().Order().ToArray());
+
             var documentsWithStage = documents.Select(d => new
             {
                 d.DocumentId, d.Name, d.Title, d.Status, d.Description, d.Tags, d.Department, d.Category,
@@ -217,6 +237,7 @@ public class DocumentsController(
                 d.FileName, d.FileSize, d.ContentType, d.VersionLabel, d.CheckoutStatus, d.CheckedOutBy, d.CheckedOutByName,
                 d.CheckedOutAt, d.UploadedAt, d.CreatedAt, d.UpdatedAt,
                 EvidenceCycleNames = evidenceCycleNamesByDocument.GetValueOrDefault(d.DocumentId, Array.Empty<string>()),
+                EvidenceTargetFileNames = evidenceTargetFileNamesByDocument.GetValueOrDefault(d.DocumentId, Array.Empty<string>()),
                 ApprovalStage = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval) ? approval.CurrentStage : null,
                 ApprovalStatus = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval2) ? approval2.Status : null,
             }).ToList();

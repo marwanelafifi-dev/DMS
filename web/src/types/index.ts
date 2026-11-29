@@ -69,6 +69,9 @@ export interface Document {
   // Present for a currently displayed Evidence version only. Full historic
   // version-to-cycle records are returned by the document detail endpoint.
   evidenceCycleNames?: string[];
+  // The controlled process documents this evidence file is explicitly linked
+  // to for coverage. This is distinct from the free-text evidence description.
+  evidenceTargetFileNames?: string[];
   tags?: string[];
   versions?: DocumentVersion[];
 }
