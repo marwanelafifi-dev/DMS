@@ -7,8 +7,9 @@
 
 ## 2026-11-29 — Audit-cycle evidence identifiers
 
-- Every new ISO evidence record now uses the selected cycle's explicit **Evidence ID year**, not its upload date or start date: `E-9001-27-0001` or `E-27001-27-0001`. This means evidence uploaded in December 2026 for a 2027 cycle is correctly labelled `27`.
+- Every new ISO evidence record now uses the selected cycle's explicit **Evidence ID year**, not its upload date or start date: `SWS-E001-27-9001`, `SWS-E002-27-9001`, or `SWS-E001-27-27001`. The sequence has at least three digits (1000 follows 999) and runs independently per standard/reporting year. December 2026 uploads for a 2027 cycle are labelled `27`.
 - Quality/Admin selects the four-digit Evidence ID year while creating an audit cycle. Existing cycles receive their end/reporting year through migration `140_audit_cycle_evidence_id_year.sql`; existing `SWS-...` evidence IDs remain unchanged for audit traceability.
+- Apply `141_evidence_id_sequences.sql` after migration `140` before rebuilding `api` and `web`. Evidence counters use their own table because the monthly document counter table enforces four-digit YYMM keys. Generation atomically reserves the next number and checks existing IDs in this format to avoid reusing an issued number. Saved IDs in earlier formats are preserved.
 
 ## 2026-11-29 — Linked task documents show the current file name
 

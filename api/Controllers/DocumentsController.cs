@@ -837,7 +837,7 @@ public class DocumentsController(
             // QA/Manager/Final Release approval workflow.
             // The audit-cycle reporting year, not the upload date or the
             // cycle's start date, defines the evidence identifier. This keeps
-            // December evidence for a 2027 cycle under E-9001-27.
+            // December evidence for a 2027 cycle under SWS-E001-27-9001.
             var selectedEvidenceCycle = isEvidenceFolder && req.AuditCycleId.HasValue
                 ? await context.AuditCycles.AsNoTracking().FirstOrDefaultAsync(cycle => cycle.AuditCycleId == req.AuditCycleId.Value && cycle.Status != "completed")
                 : null;
@@ -1119,36 +1119,38 @@ public class DocumentsController(
             "ISO 27001:2022" => "27001",
             _ => throw new InvalidOperationException($"Unsupported evidence standard: {standard}")
         };
-        var prefix = $"E-{standardCode}-{evidenceIdYear % 100:D2}";
-        var pattern = $"^{System.Text.RegularExpressions.Regex.Escape(prefix)}-[0-9]{{4}}$";
+        var suffix = $"{evidenceIdYear % 100:D2}-{standardCode}";
+        var pattern = $"^SWS-E[0-9]{{3,}}-{suffix}$";
         await using var transaction = await context.Database.BeginTransactionAsync();
         await using var sequenceCommand = context.Database.GetDbConnection().CreateCommand();
         sequenceCommand.Transaction = transaction.GetDbTransaction();
         sequenceCommand.CommandText = """
-            INSERT INTO dms_document_id_sequences (period_key, last_value, updated_at)
+            INSERT INTO dms_evidence_id_sequences (standard, evidence_id_year, last_value, updated_at)
             VALUES (
-                @period_key,
+                @standard,
+                @evidence_id_year,
                 COALESCE((
-                    SELECT MAX(RIGHT(original_document_id, 4)::INTEGER)
+                    SELECT MAX(SUBSTRING(LOWER(original_document_id) FROM '^sws-e([0-9]+)-')::INTEGER)
                     FROM dms_documents
                     WHERE original_document_id ~* @period_pattern
                 ), 0) + 1,
                 now()
             )
-            ON CONFLICT (period_key) DO UPDATE
-            SET last_value = GREATEST(dms_document_id_sequences.last_value + 1, EXCLUDED.last_value), updated_at = now()
+            ON CONFLICT (standard, evidence_id_year) DO UPDATE
+            SET last_value = GREATEST(dms_evidence_id_sequences.last_value + 1, EXCLUDED.last_value), updated_at = now()
             RETURNING last_value
             """;
-        var prefixParameter = sequenceCommand.CreateParameter(); prefixParameter.ParameterName = "period_key"; prefixParameter.Value = prefix; sequenceCommand.Parameters.Add(prefixParameter);
+        var standardParameter = sequenceCommand.CreateParameter(); standardParameter.ParameterName = "standard"; standardParameter.Value = standard; sequenceCommand.Parameters.Add(standardParameter);
+        var yearParameter = sequenceCommand.CreateParameter(); yearParameter.ParameterName = "evidence_id_year"; yearParameter.Value = evidenceIdYear; sequenceCommand.Parameters.Add(yearParameter);
         var patternParameter = sequenceCommand.CreateParameter(); patternParameter.ParameterName = "period_pattern"; patternParameter.Value = pattern; sequenceCommand.Parameters.Add(patternParameter);
         var nextNumber = Convert.ToInt32(await sequenceCommand.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
         if (nextNumber > 9999)
         {
             await transaction.RollbackAsync();
-            throw new InvalidOperationException($"The Evidence ID sequence for {prefix} has reached its 9,999-record limit");
+            throw new InvalidOperationException($"The Evidence ID sequence for {standard} / {evidenceIdYear} has reached its 9,999-record limit");
         }
         await transaction.CommitAsync();
-        return $"{prefix}-{nextNumber:D4}";
+        return $"SWS-E{nextNumber:D3}-{suffix}";
     }
 
     /// <summary>
