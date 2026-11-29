@@ -835,7 +835,15 @@ public class DocumentsController(
             // Evidence is an operational record, not a controlled document.
             // It receives an immutable DMS ID immediately and never enters the
             // QA/Manager/Final Release approval workflow.
-            var generatedEvidenceDocumentId = isEvidenceFolder ? await GenerateSystemDocumentIdAsync() : null;
+            // The audit-cycle reporting year, not the upload date or the
+            // cycle's start date, defines the evidence identifier. This keeps
+            // December evidence for a 2027 cycle under EVD-ISO9001-2027.
+            var selectedEvidenceCycle = isEvidenceFolder && req.AuditCycleId.HasValue
+                ? await context.AuditCycles.AsNoTracking().FirstOrDefaultAsync(cycle => cycle.AuditCycleId == req.AuditCycleId.Value && cycle.Status != "completed")
+                : null;
+            var generatedEvidenceDocumentId = selectedEvidenceCycle == null
+                ? (isEvidenceFolder ? await GenerateSystemDocumentIdAsync() : null)
+                : await GenerateEvidenceDocumentIdAsync(selectedEvidenceCycle.Standard, selectedEvidenceCycle.EvidenceIdYear);
             var document = new DmsDocument
             {
                 DocumentId = Guid.NewGuid(),
@@ -1101,6 +1109,46 @@ public class DocumentsController(
         }
         await transaction.CommitAsync();
         return $"SWS-{periodKey}{nextNumber:D4}";
+    }
+
+    private async Task<string> GenerateEvidenceDocumentIdAsync(string standard, int evidenceIdYear)
+    {
+        var standardCode = standard switch
+        {
+            "ISO 9001:2015" => "ISO9001",
+            "ISO 27001:2022" => "ISO27001",
+            _ => throw new InvalidOperationException($"Unsupported evidence standard: {standard}")
+        };
+        var prefix = $"EVD-{standardCode}-{evidenceIdYear:D4}";
+        var pattern = $"^{System.Text.RegularExpressions.Regex.Escape(prefix)}-[0-9]{{4}}$";
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await using var sequenceCommand = context.Database.GetDbConnection().CreateCommand();
+        sequenceCommand.Transaction = transaction.GetDbTransaction();
+        sequenceCommand.CommandText = """
+            INSERT INTO dms_document_id_sequences (period_key, last_value, updated_at)
+            VALUES (
+                @period_key,
+                COALESCE((
+                    SELECT MAX(RIGHT(original_document_id, 4)::INTEGER)
+                    FROM dms_documents
+                    WHERE original_document_id ~* @period_pattern
+                ), 0) + 1,
+                now()
+            )
+            ON CONFLICT (period_key) DO UPDATE
+            SET last_value = GREATEST(dms_document_id_sequences.last_value + 1, EXCLUDED.last_value), updated_at = now()
+            RETURNING last_value
+            """;
+        var prefixParameter = sequenceCommand.CreateParameter(); prefixParameter.ParameterName = "period_key"; prefixParameter.Value = prefix; sequenceCommand.Parameters.Add(prefixParameter);
+        var patternParameter = sequenceCommand.CreateParameter(); patternParameter.ParameterName = "period_pattern"; patternParameter.Value = pattern; sequenceCommand.Parameters.Add(patternParameter);
+        var nextNumber = Convert.ToInt32(await sequenceCommand.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+        if (nextNumber > 9999)
+        {
+            await transaction.RollbackAsync();
+            throw new InvalidOperationException($"The Evidence ID sequence for {prefix} has reached its 9,999-record limit");
+        }
+        await transaction.CommitAsync();
+        return $"{prefix}-{nextNumber:D4}";
     }
 
     /// <summary>

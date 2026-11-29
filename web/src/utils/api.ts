@@ -551,7 +551,7 @@ class APIClient {
     return data;
   }
   async getAuditCycles() { const { data } = await this.client.get<ApiResponse>('/audit-cycles'); return data; }
-  async createAuditCycle(payload: { name: string; standard: string; startDate: string; endDate: string; setup: { folderIds: string[]; departments: { departmentFolderId: string; userIds: string[] }[] } }) { const { data } = await this.client.post<ApiResponse>('/audit-cycles', payload); return data; }
+  async createAuditCycle(payload: { name: string; standard: string; startDate: string; endDate: string; evidenceIdYear: number; setup: { folderIds: string[]; departments: { departmentFolderId: string; userIds: string[] }[] } }) { const { data } = await this.client.post<ApiResponse>('/audit-cycles', payload); return data; }
   async getAuditCycleSetupOptions(standard: string) { const { data } = await this.client.get<ApiResponse>('/audit-cycles/setup-options', { params: { standard } }); return data; }
   async getAuditCycleSetup(id: string) { const { data } = await this.client.get<ApiResponse>(`/audit-cycles/${id}/setup`); return data; }
   async updateAuditCycleSetup(id: string, payload: { folderIds: string[]; departments: { departmentFolderId: string; userIds: string[] }[] }) { const { data } = await this.client.put<ApiResponse>(`/audit-cycles/${id}/setup`, payload); return data; }

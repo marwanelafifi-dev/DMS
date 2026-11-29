@@ -20,11 +20,11 @@ public class AuditCyclesController(DmsContext context, AuditCycleSetupService se
     public async Task<ActionResult<object>> Create([FromBody] AuditCycleRequest req)
     {
         if ((await GetPageAccessRoleAsync(context, GetCurrentUserId()))?.CanViewAdminPanel != true) return Forbid();
-        if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Trim().Length > 180 || req.Standard is not ("ISO 9001:2015" or "ISO 27001:2022") || req.EndDate < req.StartDate) return BadRequest(new { success = false, error = "Enter a name, supported standard, and valid date range" });
+        if (string.IsNullOrWhiteSpace(req.Name) || req.Name.Trim().Length > 180 || req.Standard is not ("ISO 9001:2015" or "ISO 27001:2022") || req.EndDate < req.StartDate || req.EvidenceIdYear is < 2000 or > 9999) return BadRequest(new { success = false, error = "Enter a name, supported standard, valid date range, and a four-digit Evidence ID year" });
         if (req.Standard == "ISO 27001:2022" && (req.StartDate.Year != req.EndDate.Year || req.StartDate.Month != 1 || req.StartDate.Day != 1 || req.EndDate.Month != 12 || req.EndDate.Day != 31)) return BadRequest(new { success = false, error = "ISO 27001 programmes must run from 1 January through 31 December of one year" });
         if (req.Setup == null) return BadRequest(new { success = false, error = "Select process folders and responsible owners or managers before creating the cycle" });
         var actorId = GetCurrentUserId();
-        var cycle = new DmsAuditCycle { AuditCycleId = Guid.NewGuid(), Name = req.Name.Trim(), Standard = req.Standard, StartDate = req.StartDate, EndDate = req.EndDate, Status = "planned", CreatedAt = DateTime.UtcNow, CreatedBy = actorId };
+        var cycle = new DmsAuditCycle { AuditCycleId = Guid.NewGuid(), Name = req.Name.Trim(), Standard = req.Standard, StartDate = req.StartDate, EndDate = req.EndDate, EvidenceIdYear = req.EvidenceIdYear, Status = "planned", CreatedAt = DateTime.UtcNow, CreatedBy = actorId };
         await using var transaction = await context.Database.BeginTransactionAsync();
         context.AuditCycles.Add(cycle);
         await context.SaveChangesAsync();
@@ -103,4 +103,4 @@ public class AuditCyclesController(DmsContext context, AuditCycleSetupService se
         await context.SaveChangesAsync(); return Ok(new { success = true, data = new { cycle.AuditCycleId, CycleStatus = cycle.Status, PreparationStatus = preparation.Status } });
     }
 }
-public record AuditCycleRequest(string Name, string Standard, DateOnly StartDate, DateOnly EndDate, AuditCycleSetupRequest? Setup);
+public record AuditCycleRequest(string Name, string Standard, DateOnly StartDate, DateOnly EndDate, int EvidenceIdYear, AuditCycleSetupRequest? Setup);
