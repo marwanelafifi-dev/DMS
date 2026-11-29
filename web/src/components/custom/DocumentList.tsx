@@ -134,7 +134,7 @@ interface DocumentListProps {
   showEvidenceTargets?: boolean;
 }
 
-type SortKey = 'fileName' | 'extension' | 'folderName' | 'department' | 'category' | 'owner' | 'modifiedAt' | 'tags' | 'status';
+type SortKey = 'fileName' | 'extension' | 'folderName' | 'department' | 'category' | 'evidenceTarget' | 'owner' | 'modifiedAt' | 'tags' | 'status';
 
 const extensionStyles: Record<MockLibraryDocument['extension'], string> = {
   txt: 'bg-slate-100 text-slate-600',
@@ -202,8 +202,19 @@ export function DocumentList({
   showEvidenceCycle = false,
   showEvidenceTargets = false,
 }: DocumentListProps) {
-  const [sortBy, setSortBy] = useState<SortKey>('fileName');
+  const [sortBy, setSortBy] = useState<SortKey>(showEvidenceTargets ? 'evidenceTarget' : 'fileName');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  const wasShowingEvidenceTargets = useRef(showEvidenceTargets);
+
+  // Entering an Evidences folder should immediately group each process's
+  // records together. Users can still click any column to choose another sort.
+  useEffect(() => {
+    if (showEvidenceTargets && !wasShowingEvidenceTargets.current) {
+      setSortBy('evidenceTarget');
+      setSortDirection('asc');
+    }
+    wasShowingEvidenceTargets.current = showEvidenceTargets;
+  }, [showEvidenceTargets]);
 
   // Display-only pagination: search/sort/selection/folder-scoping are all
   // unchanged and still operate on the full `documents` list exactly as
@@ -219,6 +230,7 @@ export function DocumentList({
       folderName: [a.folderName, b.folderName],
       department: [a.department, b.department],
       category: [a.category ?? '', b.category ?? ''],
+      evidenceTarget: [a.evidenceTargetFileNames?.join(' ') ?? '', b.evidenceTargetFileNames?.join(' ') ?? ''],
       owner: [a.owner.fullName, b.owner.fullName],
       modifiedAt: [new Date(a.modifiedAt).getTime(), new Date(b.modifiedAt).getTime()],
       tags: [a.tags.join(' '), b.tags.join(' ')],
@@ -228,7 +240,10 @@ export function DocumentList({
     const comparison = typeof left === 'number' && typeof right === 'number'
       ? left - right
       : String(left).localeCompare(String(right));
-    return sortDirection === 'asc' ? comparison : -comparison;
+    const tieBreaker = sortBy === 'evidenceTarget' && comparison === 0
+      ? a.fileName.localeCompare(b.fileName)
+      : comparison;
+    return sortDirection === 'asc' ? tieBreaker : -tieBreaker;
   }), [documents, sortBy, sortDirection]);
 
   // Clamp against the current filtered/sorted length rather than resetting
@@ -349,7 +364,7 @@ export function DocumentList({
             {visibleColumns.has('department') && <th>{header('Department', 'department')}</th>}
             {visibleColumns.has('category') && <th>{header('Category', 'category')}</th>}
             {showEvidenceCycle && <th>Cycle</th>}
-            {showEvidenceTargets && <th>Supports process</th>}
+            {showEvidenceTargets && <th>{header('Supports process', 'evidenceTarget')}</th>}
             {visibleColumns.has('owner') && <th>{header('Owner', 'owner')}</th>}
             {visibleColumns.has('modifiedAt') && <th>{header('Modified date', 'modifiedAt')}</th>}
             {visibleColumns.has('tags') && <th>{header('Tags', 'tags')}</th>}

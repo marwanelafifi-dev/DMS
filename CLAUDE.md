@@ -6,6 +6,7 @@
 - `GET /api/tasks/{id}` now returns the current-version filename for every linked and legacy-primary document. The task UI shows that filename, with the metadata title retained solely as a fallback for a document with no current version. No migration is required; rebuild both `api` and `web` after deployment.
 - The Evidence upload assignment selector now follows the same rule. It previously preferred `document.name` (the metadata title), so it could offer an obsolete version such as `V1.0` even when the released current file is `V1.2.docx`; it now displays the current filename first.
 - The Evidence folder list now has a **Supports process** column. It is populated from the persisted Evidence Link for each saved evidence file, rather than from a user-entered description, so reviewers can immediately distinguish evidence for Backup, Disaster Recovery, Incident Response, or another process.
+- Evidence folders open sorted by **Supports process** (then file name), keeping every record for the same process adjacent. The column header remains clickable to reverse that grouping or to choose another sort.
 - Verified with `dotnet test api.Tests/DMS.Api.Tests.csproj --no-restore` (16 passed) and `npm.cmd run build`.
 
 ## 2026-11-28 — Keep the AI Assistant clear of pagination
