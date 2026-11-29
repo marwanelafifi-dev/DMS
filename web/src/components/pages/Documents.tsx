@@ -2549,7 +2549,7 @@ export function Documents() {
                             >
                               <option value="">Select required document...</option>
                               {relatedEvidenceCandidates.filter((document) => requiredEvidenceDocumentIds.includes(document.documentId)).map((document) => (
-                                <option key={document.documentId} value={document.documentId}>{document.name ?? document.title}</option>
+                                <option key={document.documentId} value={document.documentId}>{document.fileName || document.name || document.title}</option>
                               ))}
                             </select>
                           </label>
