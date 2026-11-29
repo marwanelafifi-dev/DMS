@@ -93,14 +93,30 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
             var linkedDocuments = await (
                 from link in context.TaskDocumentLinks.AsNoTracking()
                 join document in context.Documents.AsNoTracking() on link.DocumentId equals document.DocumentId
+                join version in context.DocumentVersions.AsNoTracking() on document.CurrentVersionId equals (Guid?)version.VersionId into currentVersions
+                from currentVersion in currentVersions.DefaultIfEmpty()
                 where link.TaskId == id
-                select new { document.DocumentId, document.Title, document.OriginalDocumentId, document.Status }
+                select new { document.DocumentId, document.Title, FileName = currentVersion == null ? null : currentVersion.FileName, document.OriginalDocumentId, document.Status }
             ).ToListAsync();
             if (task.DocumentId.HasValue && linkedDocuments.All(document => document.DocumentId != task.DocumentId.Value))
             {
                 var primaryDocument = await context.Documents.AsNoTracking()
+                    .GroupJoin(
+                        context.DocumentVersions.AsNoTracking(),
+                        document => document.CurrentVersionId,
+                        version => (Guid?)version.VersionId,
+                        (document, currentVersions) => new { document, currentVersions })
+                    .SelectMany(
+                        item => item.currentVersions.DefaultIfEmpty(),
+                        (item, currentVersion) => new
+                        {
+                            item.document.DocumentId,
+                            item.document.Title,
+                            FileName = currentVersion == null ? null : currentVersion.FileName,
+                            item.document.OriginalDocumentId,
+                            item.document.Status
+                        })
                     .Where(document => document.DocumentId == task.DocumentId.Value)
-                    .Select(document => new { document.DocumentId, document.Title, document.OriginalDocumentId, document.Status })
                     .FirstOrDefaultAsync();
                 if (primaryDocument != null) linkedDocuments.Add(primaryDocument);
             }

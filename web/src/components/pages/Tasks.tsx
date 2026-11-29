@@ -520,7 +520,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   // access via "is this task mine" instead of folder-browsing rights.
   const [linkedDocumentFallback, setLinkedDocumentFallback] = useState<{ documentId: string; fileName: string; currentVersionId?: string } | null>(null);
   const [allLinkedItems, setAllLinkedItems] = useState<{
-    documents: Array<{ documentId: string; title: string; originalDocumentId?: string | null; status?: string }>;
+    documents: Array<{ documentId: string; title: string; fileName?: string | null; originalDocumentId?: string | null; status?: string }>;
     folders: Array<{ folderId: string; name: string }>;
   }>({ documents: [], folders: [] });
   // Per explicit request, a task no longer grants its assignee any implicit
@@ -1344,7 +1344,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                     {allLinkedItems.documents.map((document) => (
                       <button type="button" key={document.documentId} onClick={() => navigate(`/documents?preview=${encodeURIComponent(document.documentId)}`)} className="flex w-full items-center gap-2 rounded-[4px] border border-[#e2e8f0] px-3 py-2 text-left transition-colors hover:bg-[#f8fafc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3f8bca] dark:border-slate-800 dark:hover:bg-slate-800">
                         <FileText className="h-4 w-4 shrink-0 text-[#3f8bca]" />
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[#26334d] dark:text-white">{document.title}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[#26334d] dark:text-white">{document.fileName || document.title}</span>
                         {document.originalDocumentId && <span className="shrink-0 font-mono text-xs text-[#718198] dark:text-slate-400">{document.originalDocumentId}</span>}
                         {document.status && <span className="shrink-0 text-xs capitalize text-[#718198] dark:text-slate-400">{document.status}</span>}
                       </button>

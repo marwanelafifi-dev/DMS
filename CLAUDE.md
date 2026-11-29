@@ -1,5 +1,11 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-11-29 — Linked task documents show the current file name
+
+- Task and PCAR detail panels previously displayed the document metadata `Title` for entries under **Linked Files & Folders**, while the Document Library displays the current version's `FileName`. Those fields are intentionally independent and can diverge after a file replacement or rename, which made a linked row show an outdated revision name.
+- `GET /api/tasks/{id}` now returns the current-version filename for every linked and legacy-primary document. The task UI shows that filename, with the metadata title retained solely as a fallback for a document with no current version. No migration is required; rebuild both `api` and `web` after deployment.
+- Verified with `dotnet test api.Tests/DMS.Api.Tests.csproj --no-restore` (16 passed) and `npm.cmd run build`.
+
 ## 2026-11-28 — Keep the AI Assistant clear of pagination
 
 - The floating launcher and its first-use hint occupied the same viewport space as the Users table pagination. `MainLayout` now gives the launcher its own row below the scrollable workspace. The launcher keeps its keyboard focus indicator and remains above the document preview layer.
