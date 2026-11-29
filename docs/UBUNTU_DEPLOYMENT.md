@@ -2,6 +2,58 @@
 
 The production-style deployment runs the same Compose project on an x86_64 Ubuntu host. Transfer a logical PostgreSQL dump, the MinIO and OCR named-volume archives, the exact application images, the source release, and the uncommitted `.env` secret file. Do not copy running container filesystems as the source of record.
 
+## Existing evidence ID inventory and renumbering (2026-11-29)
+
+The evidence format is `SWS-E001-27-9001` / `SWS-E001-27-27001`.
+The `27` comes from the cycle's configured Evidence ID year. Existing uploads
+can be renumbered using the script below after migrations 140 and 141.
+Use the same Compose files/project options as the running installation.
+
+From the updated source on the Ubuntu host:
+
+```bash
+cd /opt/dms
+set -e
+for migration in \
+  infra/db/init/140_audit_cycle_evidence_id_year.sql \
+  infra/db/init/141_evidence_id_sequences.sql; do
+  docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$migration"
+done
+
+# Preview only: inventory all evidence folders, including empty folders,
+# and list each existing file's old/proposed ID and eligibility.
+docker compose exec -T postgres sh -c 'exec psql -P pager=off -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/renumber-evidence-ids.sql
+```
+
+Review `Review:` rows: missing cycles, multiple reporting years/standards,
+missing versions, and evidence outside the controlled Procedures tree retain
+their current IDs. Resolve assignments in the application before retrying.
+Only the `Ready` rows are eligible for update. Already numbered files are skipped.
+The preview does not reserve numbers; apply recomputes the plan under database
+locks and may use later numbers if uploads occurred after the preview.
+
+To apply, identify the active DMS account responsible for this change:
+
+```bash
+docker compose exec -T postgres sh -c 'exec psql -P pager=off -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT user_id, full_name, email FROM dms_users WHERE is_active ORDER BY full_name"'
+
+# Replace the UUID below with that account's actual user_id.
+actor_id='REPLACE-WITH-ACTIVE-DMS-USER-UUID'
+docker compose exec -T postgres sh -c 'exec psql -P pager=off -v ON_ERROR_STOP=1 -v apply=true -v actor_id="$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' sh "$actor_id" < scripts/renumber-evidence-ids.sql
+
+docker compose up -d --no-deps --build api web
+
+# Recheck: changed rows should now appear as Already numbered.
+docker compose exec -T postgres sh -c 'exec psql -P pager=off -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < scripts/renumber-evidence-ids.sql
+```
+
+Apply commits document IDs, sequence reservations, and append-only audit entries
+together. The previous/new IDs are recorded per document under
+`DOCUMENT_ID_CHANGED`. File bytes, document UUIDs, versions, process links, and
+task links are preserved. Historical evidence with multiple reporting years is
+listed for manual review because its permanent document ID cannot encode more
+than one year.
+
 ## Current target
 
 - Host observed during the 2026-10-26 recovery: `192.168.2.190` (`dms-virtual-machine`). Confirm the current address before connecting.
