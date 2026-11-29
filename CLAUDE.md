@@ -1,25 +1,89 @@
 # Enterprise DMS v7.4 — Development Notes
 
-## 2026-11-29 — Dark library clarity and shareable folder URLs
+## 2026-11-29 — Full session: document names, evidence visibility and IDs, dark mode, folder sharing
 
-- The Document Library dark theme now uses layered navy surfaces, readable table borders, and stronger text contrast rather than stacking near-black panels. Deep folder names stay one line with a full-name tooltip instead of breaking into unreadable word fragments.
-- Selecting a folder now keeps its ID in the browser URL (`/documents?folder=<folder-id>`), making the browser address directly shareable with authorized colleagues. The existing protected-link action remains available when the caller needs a managed share link.
+### Scope and final user decisions
 
-## 2026-11-29 — Audit-cycle evidence identifiers
+- The session began with screenshots of task `TASK-000018`, **ISO 9001 – Software Development - Documentation & Evidence Update - 2026**. Its linked document was labelled `Software_development_process_r7`, but opening the same document ID `SWS-25120008` showed `Software Development Process R4.docx` / version `R4`.
+- The same mismatch appeared in the Evidence upload assignment selector: `Si-Ware- Incident Response Plan - V1.0` was offered while the current document preview showed `Si-Ware - Incident Response Plan - V1.2.docx`, ID `SWS-25120004`.
+- The user then clarified that saved evidence must show its supported process at first glance **in the Evidences folder list**, and that evidence for the same process must sort together. The upload assignment dialog alone did not satisfy this request.
+- The user requested evidence IDs containing the ISO reporting year. For a cycle beginning in December 2026 and ending in February 2027, the agreed year is **2027**, even for uploads made in 2026.
+- **Final approved format:** `SWS-E001-27-9001`, `SWS-E002-27-9001`, and separately `SWS-E001-27-27001`. `SWS` is retained; `E` marks evidence; the sequence has a minimum of three digits; `27` represents the configured 2027 reporting year; the final segment identifies the ISO standard. Counters run independently per standard/reporting year. The implementation permits 1000 after 999, with a 9,999-record limit per counter.
+- Earlier proposals `EVD-ISO9001-2027-0001` and `E-9001-27-0001` were superseded by the user's final format. Do not reintroduce them. The earlier suggestion to derive the year from the cycle's start date was also superseded.
+- The user subsequently requested the same ID conversion for **already uploaded evidence**, plus an inventory of evidence in every Evidence/Evidences folder for both ISO 9001 and ISO 27001.
 
-- Every new ISO evidence record now uses the selected cycle's explicit **Evidence ID year**, not its upload date or start date: `SWS-E001-27-9001`, `SWS-E002-27-9001`, or `SWS-E001-27-27001`. The sequence has at least three digits (1000 follows 999) and runs independently per standard/reporting year. December 2026 uploads for a 2027 cycle are labelled `27`.
-- Quality/Admin selects the four-digit Evidence ID year while creating an audit cycle. Existing cycles receive their end/reporting year through migration `140_audit_cycle_evidence_id_year.sql`; existing `SWS-...` evidence IDs remain unchanged for audit traceability.
-- Apply `141_evidence_id_sequences.sql` after migration `140` before rebuilding `api` and `web`. Evidence counters use their own table because the monthly document counter table enforces four-digit YYMM keys. Generation atomically reserves the next number and checks existing IDs in this format to avoid reusing an issued number. Saved IDs in earlier formats are preserved.
-- For existing uploads, `scripts/renumber-evidence-ids.sql` inventories every Evidence/Evidences folder and descendant, including empty and legacy folders. Its default run rolls back after reporting per-file old/proposed IDs. Explicit apply mode renumbers only uploaded, non-deleted records in the controlled Procedures tree with one unambiguous standard/reporting year. It preserves file bytes, version IDs, links, and UUIDs; every changed display ID gets an append-only audit entry containing the previous/new ID and the supplied active DMS actor. Missing/conflicting cycle assignments are reported for review. See the deployment guide for preview/apply commands.
+### Linked-document names: causes and fixes
 
-## 2026-11-29 — Linked task documents show the current file name
+- `DmsDocument.Title` and `DmsDocumentVersion.FileName` are separate fields. The task panel and upload selector displayed the metadata title while the document preview displayed the current version's filename. The screenshots demonstrated inconsistent labels for the same document; they did not establish the exact historical rename/upload event that caused the divergence.
+- `TasksController.GetTask` now left-joins the current version and returns `fileName` for all multi-linked documents and the legacy primary document. `Tasks.tsx` renders `fileName || title`. This fixes the Task/PCAR **Linked Files & Folders** panel without rewriting metadata titles or historical versions.
+- The Evidence upload assignment selector in `Documents.tsx` now renders `fileName || name || title`. Its existing document list already supplied the current filename, so this selector fix required no API/schema change.
+- Files: `api/Controllers/TasksController.cs`, `web/src/components/pages/Tasks.tsx`, `web/src/components/pages/Documents.tsx`.
 
-- Task and PCAR detail panels previously displayed the document metadata `Title` for entries under **Linked Files & Folders**, while the Document Library displays the current version's `FileName`. Those fields are intentionally independent and can diverge after a file replacement or rename, which made a linked row show an outdated revision name.
-- `GET /api/tasks/{id}` now returns the current-version filename for every linked and legacy-primary document. The task UI shows that filename, with the metadata title retained solely as a fallback for a document with no current version. No migration is required; rebuild both `api` and `web` after deployment.
-- The Evidence upload assignment selector now follows the same rule. It previously preferred `document.name` (the metadata title), so it could offer an obsolete version such as `V1.0` even when the released current file is `V1.2.docx`; it now displays the current filename first.
-- The Evidence folder list now has a **Supports process** column. It is populated from the persisted Evidence Link for each saved evidence file, rather than from a user-entered description, so reviewers can immediately distinguish evidence for Backup, Disaster Recovery, Incident Response, or another process.
-- Evidence folders open sorted by **Supports process** (then file name), keeping every record for the same process adjacent. The column header remains clickable to reverse that grouping or to choose another sort.
-- Verified with `dotnet test api.Tests/DMS.Api.Tests.csproj --no-restore` (16 passed) and `npm.cmd run build`.
+### Saved evidence: process relationship and grouping
+
+- `GET /api/documents` now returns `evidenceTargetFileNames`, resolved from persisted `dms_evidence_links` and each target document's current version filename, with a title fallback when no current version exists. Deleted target documents are excluded; repeated target names are deduplicated and sorted.
+- `Document.evidenceTargetFileNames?: string[]` carries this field through the normal library document model. The Evidence folder's `DocumentList` enables `showEvidenceTargets` and renders a dedicated **Supports process** column using wrapping text. This shows Backup, Incident Response, Disaster Recovery, or another saved process association independently of the evidence description.
+- The column is clickable for ascending/descending sorting. Evidence views initially sort by supported process and then by filename for ties. Switching from an ordinary folder view into evidence mode resets to ascending process order; users can still select another column sort. Sorting happens across the full document list before pagination.
+- This change displays existing associations; it does not infer or repair missing/wrong Evidence Links. The API currently aggregates a document's persisted targets across cycles; the column is not a version-specific historical linkage snapshot.
+- Files: `api/Controllers/DocumentsController.cs`, `web/src/types/index.ts`, `web/src/components/custom/DocumentList.tsx`, `web/src/components/pages/Documents.tsx`.
+
+### Audit-cycle year and automatic evidence numbering
+
+- Added `DmsAuditCycle.EvidenceIdYear`, required by audit-cycle creation and returned in the cycle list. API validation accepts integers 2000–9999. `AuditCycleManager` requires the year in the create form, explains the ID example, and displays the configured year for existing cycles. The creation endpoint remains gated by `CanViewAdminPanel`; this work did not add a separate Quality permission.
+- Migration `140_audit_cycle_evidence_id_year.sql` adds the column, backfills existing cycles from `end_date`'s year, sets NOT NULL, and adds a year-range constraint. An existing December-2026/February-2027 cycle therefore receives 2027. The backfill does not change a year already populated.
+- Current UI scope: the year is explicitly chosen during **creation** and shown for existing cycles. This session did not implement an existing-cycle year editor. Confirm migrated years before issuing IDs for cycles whose intended reporting year differs from their end year.
+- `DocumentsController.GenerateEvidenceDocumentIdAsync` uses the selected cycle's standard and Evidence ID year. It atomically reserves a counter and checks the highest existing ID matching that standard/year suffix, including IDs on deleted documents, so previously issued numbers are not reused. Gaps after a failed upload are possible and acceptable.
+- An implementation defect in the earlier draft was caught during this session: `dms_document_id_sequences` accepts only four-digit YYMM keys, so it cannot hold evidence prefixes. Migration `141_evidence_id_sequences.sql` creates the dedicated counter table keyed by `(standard, evidence_id_year)`; the final generator uses it. Migration 140 alone is insufficient.
+- Current creation scope: new-style IDs are generated for uploads directly into a folder named `Evidences` with an explicit selected cycle. Without such a cycle the existing monthly `SWS-YYMM####` fallback remains. The existing folder-path/cycle validation still applies. The new generator was not generalized to every descendant folder during this session.
+- Saved display IDs are permanent across subsequent version uploads; changing a cycle or adding a new version does not automatically reissue a document ID. The separate existing-evidence conversion tool handles requested renumbering.
+- Files: `api/Models/DmsAuditCycle.cs`, `api/Controllers/AuditCyclesController.cs`, `api/Controllers/DocumentsController.cs`, `web/src/components/custom/AuditCycleManager.tsx`, `web/src/utils/api.ts`, migrations `140` and `141`.
+
+### Existing uploads: inventory and audited conversion
+
+- The user supplied a pasted IT/ISO 9001 Evidence listing containing **18 files** with monthly IDs `SWS-26110005` through `SWS-26110022`. This is supplied evidence for that folder, not a verified server-wide total.
+- Pasted groups: six quarterly security reports (`005`–`010`, Kaspersky and FortiAnalyzer) supported Security Operational Procedure; four incident-management images (`011`–`014`) supported Incident Response Plan; four BCP/DRP records (`015`–`018`) supported Disaster Recovery Plan; and four Backup records (`019`–`022`: Synology Backup log, FortiGate Backup, Incident #4214 for Snapshots, and Synology Logs CSV) supported Backup Process Techniques. All were shown under the ISO 9001 Surveillance Audit 2026–2027 cycle.
+- Added `scripts/renumber-evidence-ids.sql`. Its default mode inventories every rooted folder named **Evidence** or **Evidences**, case-insensitively, plus descendants. It reports full paths and saved-file counts, including empty folders and legacy/out-of-scope material, then shows each non-deleted file's previous/proposed ID, standard/year, and eligibility. Default mode ends in ROLLBACK and reserves no numbers.
+- Renumbering eligibility requires the controlled `Corporate / QMS / Procedures` tree outside `OLD DMS`, an uploaded non-deleted current version, exactly one standard/reporting-year group from persisted cycle assignments, and a matching standard inferred from the folder path. ISO 27001 paths use the `ISO 27001` folder segment; remaining controlled evidence paths use ISO 9001.
+- Cycle resolution prefers version-cycle assignments; legacy document-cycle assignments are the fallback, followed by Evidence Links when neither assignment source exists. Missing cycles, multiple years/standards, no uploaded version, mismatched standards, and out-of-scope documents are explicitly listed for review and retain their current IDs. Already numbered files matching their standard/year are skipped.
+- Explicit apply mode requires `-v apply=true -v actor_id=<active DMS user UUID>`. It recomputes the plan under locks, reserves numbers after existing IDs/counters, updates display IDs, and inserts per-document `DOCUMENT_ID_CHANGED` audit entries containing previous/new IDs, filename, folder path, and script source. Those operations commit together. File bytes, document UUIDs, versions, process links, and task links are preserved.
+- Re-running the script skips converted records. Since preview reserves nothing, actual IDs can differ from a preview if intervening uploads allocate numbers. Historical evidence spanning several reporting years is deliberately reported for review because one permanent document ID cannot encode several years.
+- Full migration, preview, actor lookup, apply, and recheck commands are in `docs/UBUNTU_DEPLOYMENT.md`, section **Existing evidence ID inventory and renumbering (2026-11-29)**.
+
+### Dark-mode refinement and folder URLs
+
+- User screenshots showed near-black library chrome, weak table distinction, low-contrast secondary metadata, and deeply nested folder names broken across many short fragments. Changes use navy surfaces (`#0b1220`, `#0f172a`, `#111827`), stronger table borders and header/field text, and adjusted row/hover surfaces.
+- Updated shared field/table CSS, the main workspace background, library header/breadcrumb surfaces, folder pane, library row backgrounds, and pagination. This is a targeted refinement, not a completed audit of every page or dark-mode component. No rendered after-capture or measured contrast audit was performed in this session.
+- Folder tree indentation changed from 16px to 12px per level; labels use one-line ellipsis with full-name title tooltips. This tree legibility change also affects the light theme. The existing resizable folder pane remains available.
+- Folder navigation previously deleted the `folder` query parameter. `handleFolderSelect` now sets `/documents?folder=<folder-id>`, while clearing preview state through the existing flow. A **Copy link** button by the breadcrumbs copies the selected folder's absolute URL and reports clipboard errors with guidance to use the address bar.
+- Example share URL: `https://new-dms.si-wareapps.com/documents?folder=<folder-id>`. Recipients still need to sign in and have folder permission. The existing managed protected-link actions remain available; copying a normal folder URL does not grant access.
+- Files: `web/src/styles/globals.css`, `web/src/components/layout/MainLayout.tsx`, `web/src/components/custom/FolderTree.tsx`, `web/src/components/custom/DocumentList.tsx`, `web/src/components/pages/Documents.tsx`.
+
+### Verification performed and limits
+
+- `dotnet test api.Tests/DMS.Api.Tests.csproj --no-restore` passed **16/16** repeatedly, including after the final SWS evidence-format change. Existing nullable-reference and obsolete-library warnings were emitted. These were existing API tests; no dedicated PostgreSQL integration test for the new generator/backfill was run.
+- `npm.cmd run build --prefix web` passed after each implementation stage, including the final format update. This runs Vite's production build; it is not evidence of a separate successful TypeScript type-check command.
+- The initial PowerShell `npm` invocation failed because `npm.ps1` was blocked by local execution policy. Subsequent invocations used `npm.cmd` successfully.
+- `Documents.test.tsx` was attempted after the dark-mode/folder-URL changes: **1 passed / 48 failed**. The failures occurred in `beforeEach` at `window.localStorage.removeItem` because `window.localStorage` was undefined; a Node localStorage warning was also emitted. This run did not verify the changed components. The test environment was not repaired or the suite rerun successfully in this session.
+- `git diff --check` passed for the changes. The inventory/backfill SQL was reviewed statically; it was not executed against PostgreSQL. Docker was not running locally, no `psql` executable was found, and a working SSH connection to the live database was not available.
+- **Pending:** apply migrations 140 and 141 to the existing server, deploy the final API/web, run the all-folder inventory, review cycle/eligibility results, execute the authorized existing-evidence conversion with an active DMS actor, rerun inventory, and visually verify dark mode, folder URLs, current filenames, and process grouping. No server-wide evidence count or completed production renumbering was claimed or established.
+
+### Session commits and deployment handoff
+
+| Commit | Change |
+| --- | --- |
+| `f7f5222` | Task-linked documents display current filenames. |
+| `c3faa1a` | Evidence assignment selector displays current filenames. |
+| `71a6111` | Evidence folder shows **Supports process**. |
+| `2237cc6` | Sort evidence rows by process, then filename. |
+| `5f0542f` | Audit-cycle Evidence ID year and migration 140; initial ID implementation, superseded below. |
+| `6e8b7be` | Dark-mode refinements, folder URL/Copy link, and intermediate compact ID format. |
+| `10194e3` | Final `SWS-E001-27-9001` / `SWS-E001-27-27001` format and dedicated counter migration 141. |
+| `7fc19c4` | Existing-evidence inventory/renumbering script and deployment instructions. |
+
+- All listed commits were created locally on `main`. This agent did not execute a Git push, SSH deployment, or production backfill. The user supplied subsequent screenshots of earlier UI changes, but these do not verify deployment of the final session state. Earlier chat deployment snippets were generic; use the current runbook and the actual running Compose options.
+- Apply **140, then 141**, using `psql -v ON_ERROR_STOP=1`, before rebuilding/recreating both `api` and `web`. Existing PostgreSQL volumes do not automatically rerun Compose initialization SQL. Do not deploy just the initial evidence-ID commit without the dedicated counter fix.
+- Source update/rebuild alone does not convert existing IDs: the separate script's apply mode is required. Existing IDs remain intact until that operation runs; the previous ID is then preserved in the immutable audit trail.
+- Unrelated worktree changes were excluded throughout: `web/package.json`, `web/package-lock.json`, the untracked ISO surveillance playbook `.pptx`, its generator script, and local `.claude/settings.local.json` when present. Preserve these files; do not absorb them into evidence/UI/documentation commits.
 
 ## 2026-11-28 — Keep the AI Assistant clear of pagination
 
