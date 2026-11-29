@@ -1073,6 +1073,7 @@ export function Documents() {
           response.data,
           'This live document does not expose a browser-safe preview. Download the read-only source to view it locally.',
         );
+        setSelectedFolderId(requestedDocument.folderId);
         hydrateDocumentPreviewRef.current(requestedDocument);
       } catch (err: any) {
         if (cancelled) return;
@@ -1311,6 +1312,17 @@ export function Documents() {
     }
   };
 
+  const copyDocumentLink = async (document: MockLibraryDocument) => {
+    try {
+      // Share only the file target; workflow return routes and local filters
+      // belong to this browser session, not to the recipient's link.
+      await navigator.clipboard.writeText(`${window.location.origin}/documents?preview=${encodeURIComponent(document.documentId)}`);
+      showSuccess('File link copied. Recipients still need permission to open it.');
+    } catch {
+      showError('Could not copy the file link. Please copy it from the browser address bar.');
+    }
+  };
+
   // Backspace goes to the parent folder — the same action as clicking the
   // breadcrumb's own Back arrow — matching how a normal file-explorer window
   // behaves. Skipped whenever focus is on a real editable field (typing "abc"
@@ -1347,6 +1359,7 @@ export function Documents() {
     writeLibraryLocation(LAST_LIBRARY_PREVIEW_STORAGE_KEY, libraryDocument.documentId);
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
+      next.set('folder', libraryDocument.folderId);
       next.set('preview', libraryDocument.documentId);
       return next;
     }); // Don't use replace:true so browser back button works correctly
@@ -2300,6 +2313,7 @@ export function Documents() {
           document={previewDocument}
           folders={folders}
           onClose={closePreview}
+          onCopyLink={copyDocumentLink}
           onNavigateToFolder={(folderId) => {
             closePreview();
             handleFolderSelect(folderId);

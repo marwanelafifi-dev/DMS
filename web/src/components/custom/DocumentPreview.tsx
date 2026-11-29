@@ -162,6 +162,7 @@ interface DocumentPreviewProps {
   onNavigateToFolder?: (folderId: string) => void;
   onClose: () => void;
   onDownload: (document: MockLibraryDocument) => void;
+  onCopyLink?: (document: MockLibraryDocument) => Promise<void>;
   onDownloadForEditing?: (document: MockLibraryDocument) => void;
   onSubmitForApproval?: (document: MockLibraryDocument) => void;
   onForceUnlock?: (document: MockLibraryDocument) => void;
@@ -186,7 +187,7 @@ function PreviewFallback({ message, onDownload }: { message?: string; onDownload
   );
 }
 
-export function DocumentPreview({ document, folders, onNavigateToFolder, onClose, onDownload, onDownloadForEditing, onSubmitForApproval, onForceUnlock, onReindex, onDocumentUpdated }: DocumentPreviewProps) {
+export function DocumentPreview({ document, folders, onNavigateToFolder, onClose, onDownload, onCopyLink, onDownloadForEditing, onSubmitForApproval, onForceUnlock, onReindex, onDocumentUpdated }: DocumentPreviewProps) {
   const folderAncestry = folders ? folderAncestryById(document.folderId, folders) : [];
   const newVersionInputRef = useRef<HTMLInputElement>(null);
   const [showEditModal, setShowEditModal] = useState(() => hasActiveDocumentEditDraft(document.documentId));
@@ -960,6 +961,17 @@ export function DocumentPreview({ document, folders, onNavigateToFolder, onClose
                   );
                 })()}
               </div>
+            )}
+            {onCopyLink && (
+              <button
+                type="button"
+                onClick={() => void onCopyLink(document)}
+                aria-label="Copy file link"
+                title="Copy a direct link to this file; recipients need permission to open it"
+                className="inline-flex h-8 items-center gap-2 rounded-[4px] border border-[#dbe2ec] px-3 text-xs font-medium text-[#52627a] hover:bg-[#eef2f7] dark:border-white/10 dark:text-slate-300 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3f8bca]"
+              >
+                <Link2 className="h-4 w-4" /> Copy file link
+              </button>
             )}
             {document.status === 'draft' && onSubmitForApproval && (
               <button

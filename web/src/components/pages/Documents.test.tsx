@@ -1000,6 +1000,9 @@ describe('Document Library', () => {
       { timeout: 10_000 },
     );
     expect(dialog).toBeInTheDocument();
+    const url = new URL(screen.getByTestId('library-url').textContent ?? '', 'http://localhost');
+    expect(url.searchParams.get('preview')).toBe('folder-1-txt');
+    expect(url.searchParams.get('folder')).toBe('folder-1');
     const previewTitle = within(dialog).getByRole('heading', { name: 'Production Shift Handover.txt' });
     expect(previewTitle).toHaveClass('whitespace-nowrap');
     expect(previewTitle).not.toHaveClass('truncate');
@@ -1138,6 +1141,17 @@ describe('Document Library', () => {
     expect(checkbox).not.toBeChecked();
   });
 
+  it('copies a direct file URL without workflow return parameters', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    renderDocumentLibrary('/documents?preview=folder-1-txt&returnTo=%2Fapprovals');
+
+    await user.click(await screen.findByRole('button', { name: 'Copy file link' }));
+
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/documents?preview=folder-1-txt`);
+    expect(screen.getByRole('heading', { name: 'Production Shift Handover.txt' })).toBeInTheDocument();
+  });
+
   it('closes the preview and returns to the normal library view', async () => {
     const user = userEvent.setup();
     renderDocumentLibrary();
@@ -1148,6 +1162,8 @@ describe('Document Library', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByText('Production Shift Handover.txt')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('library-url')).toHaveTextContent('/documents?folder=folder-1'));
+    expect(screen.getByTestId('library-url')).not.toHaveTextContent('preview=');
     expect(previewButton).toHaveFocus();
     expect(document.body.style.overflow).not.toBe('hidden');
   });
