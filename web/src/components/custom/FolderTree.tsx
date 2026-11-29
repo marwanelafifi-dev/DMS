@@ -113,8 +113,8 @@ export function FolderTree({
         <div
           ref={(el) => el && menuRefs.current.set(folder.folderId, el)}
           data-folder-id={folder.folderId}
-          style={{ paddingLeft: `${depth * 16}px` }}
-          className="group/folder relative flex items-center gap-1 rounded-[5px] py-1 pr-2 transition-colors hover:bg-[#f0f4f8] dark:hover:bg-slate-800/50"
+          style={{ paddingLeft: `${depth * 12}px` }}
+          className="group/folder relative flex items-center gap-1 rounded-[5px] py-1 pr-2 transition-colors hover:bg-[#f0f4f8] dark:hover:bg-slate-800"
         >
           <button
             type="button"
@@ -147,7 +147,7 @@ export function FolderTree({
                 ? 'fill-[#f4bd42] text-[#f4bd42]'
                 : 'fill-[#cbd5e3] text-[#cbd5e3] dark:fill-slate-600 dark:text-slate-600'
             }`} />
-            <span className="min-w-0 whitespace-normal break-words text-sm font-medium leading-tight" title={folder.name}>{folder.name}</span>
+            <span className="min-w-0 truncate text-sm font-medium leading-tight" title={folder.name}>{folder.name}</span>
           </button>
           <DropdownMenu.Root
             open={openMenuId === folder.folderId}
@@ -249,7 +249,7 @@ export function FolderTree({
 
   return (
     <aside
-      className="flex max-h-56 w-full flex-shrink-0 flex-col gap-2 overflow-y-auto border-b border-[#dbe2ec] bg-white py-3 dark:border-white/10 dark:bg-slate-900 md:max-h-none md:w-[var(--dms-folder-pane-width,14rem)] md:border-b-0 md:border-r md:py-4"
+      className="flex max-h-56 w-full flex-shrink-0 flex-col gap-2 overflow-y-auto border-b border-[#dbe2ec] bg-white py-3 dark:border-slate-700 dark:bg-[#111827] md:max-h-none md:w-[var(--dms-folder-pane-width,14rem)] md:border-b-0 md:border-r md:py-4"
       style={widthPx ? ({ '--dms-folder-pane-width': `${widthPx}px` } as CSSProperties) : undefined}
       data-testid="folder-section"
       aria-labelledby="folder-section-title"

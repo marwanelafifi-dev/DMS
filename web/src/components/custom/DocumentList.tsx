@@ -379,7 +379,7 @@ export function DocumentList({
               ? onFolderOpen?.(shortcut.targetId)
               : onDocumentClick(shortcut.targetId);
             return (
-              <tr key={`shortcut-${shortcut.shortcutId}`} className="bg-[#f5f8fd] hover:bg-[#edf3fa] dark:bg-slate-900/80 dark:hover:bg-slate-800/70">
+              <tr key={`shortcut-${shortcut.shortcutId}`} className="bg-[#f5f8fd] hover:bg-[#edf3fa] dark:bg-[#111827] dark:hover:bg-slate-800">
                 <td className="px-3"><span className="block h-4 w-4" aria-hidden="true" /></td>
                 <td className="text-[#93a4bd]">—</td>
                 <td className="min-w-0">
@@ -429,7 +429,7 @@ export function DocumentList({
             ].filter(Boolean).join(' · ');
 
             return (
-              <tr key={`folder-${folder.folderId}`} className="bg-[#fbfcfe] hover:bg-[#f2f6fa] dark:bg-slate-900 dark:hover:bg-slate-800/60">
+              <tr key={`folder-${folder.folderId}`} className="bg-[#fbfcfe] hover:bg-[#f2f6fa] dark:bg-[#111827] dark:hover:bg-slate-800">
                 <td className="px-3">
                   <SelectionCheckbox
                     checked={selectedFolderIds.has(folder.folderId)}
@@ -589,7 +589,7 @@ export function DocumentList({
             );
           })}
           {pagedDocuments.map((document, index) => (
-            <tr key={document.documentId} className={`${index % 2 ? 'bg-[#f8fafc] dark:bg-slate-800/35' : 'bg-white dark:bg-slate-900'} hover:bg-[#f2f6fa] dark:hover:bg-slate-800/60`}>
+            <tr key={document.documentId} className={`${index % 2 ? 'bg-[#f8fafc] dark:bg-[#111827]' : 'bg-white dark:bg-[#0f172a]'} hover:bg-[#f2f6fa] dark:hover:bg-slate-800`}>
               <td className="px-3">
                 <SelectionCheckbox checked={selectedDocumentIds.has(document.documentId)} onChange={() => toggleSelected(document.documentId)} label={`Select ${document.fileName}`} />
               </td>
@@ -739,7 +739,7 @@ export function DocumentList({
         </tbody>
       </table>
 
-      <div className="flex items-center justify-between border-t border-[#e2e8f0] bg-[#f7f9fc] px-4 py-2.5 dark:border-white/10 dark:bg-slate-950">
+      <div className="flex items-center justify-between border-t border-[#e2e8f0] bg-[#f7f9fc] px-4 py-2.5 dark:border-slate-700 dark:bg-[#0b1220]">
         <p className="text-xs text-[#52627a] dark:text-slate-400">
           {sortedFolders.length > 0 && `${sortedFolders.length} folder${sortedFolders.length === 1 ? '' : 's'} · `}
           {sortedDocuments.length === 0

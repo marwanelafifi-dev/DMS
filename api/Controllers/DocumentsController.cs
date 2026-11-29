@@ -837,7 +837,7 @@ public class DocumentsController(
             // QA/Manager/Final Release approval workflow.
             // The audit-cycle reporting year, not the upload date or the
             // cycle's start date, defines the evidence identifier. This keeps
-            // December evidence for a 2027 cycle under EVD-ISO9001-2027.
+            // December evidence for a 2027 cycle under E-9001-27.
             var selectedEvidenceCycle = isEvidenceFolder && req.AuditCycleId.HasValue
                 ? await context.AuditCycles.AsNoTracking().FirstOrDefaultAsync(cycle => cycle.AuditCycleId == req.AuditCycleId.Value && cycle.Status != "completed")
                 : null;
@@ -1115,11 +1115,11 @@ public class DocumentsController(
     {
         var standardCode = standard switch
         {
-            "ISO 9001:2015" => "ISO9001",
-            "ISO 27001:2022" => "ISO27001",
+            "ISO 9001:2015" => "9001",
+            "ISO 27001:2022" => "27001",
             _ => throw new InvalidOperationException($"Unsupported evidence standard: {standard}")
         };
-        var prefix = $"EVD-{standardCode}-{evidenceIdYear:D4}";
+        var prefix = $"E-{standardCode}-{evidenceIdYear % 100:D2}";
         var pattern = $"^{System.Text.RegularExpressions.Regex.Escape(prefix)}-[0-9]{{4}}$";
         await using var transaction = await context.Database.BeginTransactionAsync();
         await using var sequenceCommand = context.Database.GetDbConnection().CreateCommand();

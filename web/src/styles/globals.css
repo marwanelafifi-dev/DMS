@@ -39,6 +39,11 @@ body {
   margin: 0;
 }
 
+.dark body {
+  background: #0b1220;
+  color: #e5edf8;
+}
+
 h1 {
   @apply font-semibold tracking-tight text-[#283a7a] dark:text-white;
   font-family: Inter, sans-serif;
@@ -108,12 +113,12 @@ input:-webkit-autofill:focus {
 .page-subtitle { @apply mt-0.5 text-sm text-[#52627a] dark:text-slate-400; }
 .section-heading { @apply text-[16px] font-semibold text-[#283a7a] dark:text-white; }
 @layer components {
-  .field-control { @apply rounded-[5px] border border-[#cbd5e3] bg-white px-3 text-sm text-[#17213a] outline-none placeholder:text-[#9aa7ba] focus:border-[#3f8bca] focus:ring-2 focus:ring-[#3f8bca]/15 dark:border-slate-700 dark:bg-slate-950 dark:text-white; }
+  .field-control { @apply rounded-[5px] border border-[#cbd5e3] bg-white px-3 text-sm text-[#17213a] outline-none placeholder:text-[#9aa7ba] focus:border-[#3f8bca] focus:ring-2 focus:ring-[#3f8bca]/15 dark:border-slate-600 dark:bg-[#111827] dark:text-slate-100 dark:placeholder:text-slate-400; }
 }
 .data-table { @apply w-full text-left text-sm; }
-.data-table thead { @apply border-y border-[#e2e8f0] bg-[#f7f9fc] text-[12px] uppercase text-[#64748b] dark:border-white/10 dark:bg-slate-950 dark:text-slate-400; }
+.data-table thead { @apply border-y border-[#e2e8f0] bg-[#f7f9fc] text-[12px] uppercase text-[#64748b] dark:border-slate-700 dark:bg-[#0b1220] dark:text-slate-300; }
 .data-table th { @apply px-4 py-3 font-semibold overflow-hidden truncate whitespace-nowrap; }
-.data-table td { @apply border-b border-[#edf1f5] px-4 py-3.5 dark:border-white/10; }
+.data-table td { @apply border-b border-[#edf1f5] px-4 py-3.5 dark:border-slate-700/80; }
 .library-document-table th { @apply px-2; }
 .library-document-table td { @apply px-2; }
 

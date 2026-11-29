@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, ChevronRight, LoaderCircle, UploadCloud, X, ClipboardCheck, ClipboardList } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Copy, LoaderCircle, UploadCloud, X, ClipboardCheck, ClipboardList } from 'lucide-react';
 import { Button, Card, CardBody } from '../ui';
 import { FolderTree } from '../custom/FolderTree';
 import { defaultVisibleDocumentColumns, DocumentList, type LibraryFolderRow, type LibraryShortcutRow, type OptionalDocumentColumn } from '../custom/DocumentList';
@@ -1278,11 +1278,24 @@ export function Documents() {
     setPreviewDocument(null);
     setSearchParams((current) => {
       const next = new URLSearchParams(current);
-      next.delete('folder');
+      // Keep the selected folder in the browser URL. A copied link resolves
+      // directly to this folder after sign-in, while the normal folder access
+      // check still prevents it from revealing anything to an unauthorized user.
+      next.set('folder', folderId);
       return next;
     }, { replace: true });
     clearPreviewParam();
     if (showOnlyMySubmissions) clearMySubmissionsFilter();
+  };
+
+  const copySelectedFolderLink = async () => {
+    if (!selectedFolderId) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/documents?folder=${encodeURIComponent(selectedFolderId)}`);
+      showSuccess('Folder link copied. Recipients still need permission to open it.');
+    } catch {
+      showError('Could not copy the folder link. Please copy it from the browser address bar.');
+    }
   };
 
   // Backspace goes to the parent folder — the same action as clicking the
@@ -2028,7 +2041,7 @@ export function Documents() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-64px)] min-w-0 flex-col overflow-hidden bg-white dark:bg-slate-950 md:flex-row">
+    <div className="flex h-[calc(100vh-64px)] min-w-0 flex-col overflow-hidden bg-white dark:bg-[#0b1220] md:flex-row">
       <div
         className={`flex min-w-0 flex-1 flex-col overflow-hidden md:flex-row ${isResizingFolderPane ? 'select-none' : ''}`}
         aria-hidden={directPreviewId ? 'true' : undefined}
@@ -2037,7 +2050,7 @@ export function Documents() {
       {/* Folders Sidebar */}
       {isLoadingFolders ? (
         <div
-          className="max-h-56 w-full flex-shrink-0 space-y-2 overflow-hidden border-b border-[#dbe2ec] bg-white p-4 dark:border-white/10 dark:bg-slate-900 md:max-h-none md:w-[var(--dms-folder-pane-width,14rem)] md:border-b-0 md:border-r"
+          className="max-h-56 w-full flex-shrink-0 space-y-2 overflow-hidden border-b border-[#dbe2ec] bg-white p-4 dark:border-slate-700 dark:bg-[#111827] md:max-h-none md:w-[var(--dms-folder-pane-width,14rem)] md:border-b-0 md:border-r"
           style={{ '--dms-folder-pane-width': `${folderPaneWidth}px` } as CSSProperties}
           role="status"
           aria-label="Loading folders"
@@ -2081,7 +2094,7 @@ export function Documents() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Header with Title and Upload Button */}
-        <div className="flex flex-col items-stretch gap-3 border-b border-[#dbe2ec] bg-white px-4 py-4 dark:border-white/10 dark:bg-slate-900 sm:flex-row sm:items-start sm:justify-between sm:px-6 sm:py-5">
+        <div className="flex flex-col items-stretch gap-3 border-b border-[#dbe2ec] bg-white px-4 py-4 dark:border-slate-700 dark:bg-[#111827] sm:flex-row sm:items-start sm:justify-between sm:px-6 sm:py-5">
           <div className="min-w-0">
             <h1 className="page-heading">Document Library</h1>
           </div>
@@ -2117,7 +2130,7 @@ export function Documents() {
         </div>
 
         {!showOnlyMySubmissions && folderPath.length > 0 && (
-          <div className="flex items-center gap-2 border-b border-[#dbe2ec] bg-[#f7f9fc] px-4 py-2 dark:border-white/10 dark:bg-white/5 sm:px-6">
+          <div className="flex items-center gap-2 border-b border-[#dbe2ec] bg-[#f7f9fc] px-4 py-2 dark:border-slate-700 dark:bg-[#0f172a] sm:px-6">
             <button
               type="button"
               onClick={() => folderPath.length > 1 && handleFolderSelect(folderPath[folderPath.length - 2].folderId)}
@@ -2151,6 +2164,7 @@ export function Documents() {
             </nav>
             {selectedFolder && (
               <div className="ml-auto flex shrink-0 gap-1">
+                <button type="button" onClick={() => void copySelectedFolderLink()} title="Copy folder link" className="inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-[#3f8bca] hover:bg-[#e2e8f0] dark:hover:bg-white/10"><Copy className="h-3.5 w-3.5" /> Copy link</button>
                 <button type="button" onClick={() => setRelatedFolderView('tasks')} title="Related Tasks" className="inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-[#3f8bca] hover:bg-[#e2e8f0] dark:hover:bg-white/10"><ClipboardList className="h-3.5 w-3.5" /> Tasks</button>
                 <button type="button" onClick={() => setRelatedFolderView('pcars')} title="Related PCARs" className="inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-[#3f8bca] hover:bg-[#e2e8f0] dark:hover:bg-white/10"><ClipboardCheck className="h-3.5 w-3.5" /> PCARs</button>
               </div>

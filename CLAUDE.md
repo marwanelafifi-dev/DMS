@@ -1,8 +1,13 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-11-29 — Dark library clarity and shareable folder URLs
+
+- The Document Library dark theme now uses layered navy surfaces, readable table borders, and stronger text contrast rather than stacking near-black panels. Deep folder names stay one line with a full-name tooltip instead of breaking into unreadable word fragments.
+- Selecting a folder now keeps its ID in the browser URL (`/documents?folder=<folder-id>`), making the browser address directly shareable with authorized colleagues. The existing protected-link action remains available when the caller needs a managed share link.
+
 ## 2026-11-29 — Audit-cycle evidence identifiers
 
-- Every new ISO evidence record now uses the selected cycle's explicit **Evidence ID year**, not its upload date or start date: `EVD-ISO9001-2027-0001` or `EVD-ISO27001-2027-0001`. This means evidence uploaded in December 2026 for a 2027 cycle is correctly labelled `2027`.
+- Every new ISO evidence record now uses the selected cycle's explicit **Evidence ID year**, not its upload date or start date: `E-9001-27-0001` or `E-27001-27-0001`. This means evidence uploaded in December 2026 for a 2027 cycle is correctly labelled `27`.
 - Quality/Admin selects the four-digit Evidence ID year while creating an audit cycle. Existing cycles receive their end/reporting year through migration `140_audit_cycle_evidence_id_year.sql`; existing `SWS-...` evidence IDs remain unchanged for audit traceability.
 
 ## 2026-11-29 — Linked task documents show the current file name
