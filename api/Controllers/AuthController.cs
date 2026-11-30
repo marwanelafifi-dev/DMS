@@ -299,6 +299,10 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
                 FullName = string.IsNullOrWhiteSpace(payload.Name) ? email : payload.Name,
                 SsoSubject = payload.Subject,
                 AvatarUrl = payload.Picture,
+                // Google sign-in may create an account without an admin
+                // pre-provisioning it. Give it the standard page-access role;
+                // folder/file access remains governed by folder grants.
+                Role = "User",
                 IsActive = true,
                 CreatedAt = now,
             };
