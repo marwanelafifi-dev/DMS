@@ -721,6 +721,9 @@ class APIClient {
     const response = await this.client.get(`/documents/${documentId}/versions/${versionId}/download`, {
       responseType: 'blob',
       signal,
+      // Downloads pass through the public tunnel and can legitimately take
+      // longer than the default API timeout for larger controlled files.
+      timeout: LONG_RUNNING_WORKFLOW_TIMEOUT_MS,
     });
     const disposition = response.headers['content-disposition'] as string | undefined;
     const encodedFileName = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
