@@ -718,18 +718,33 @@ class APIClient {
   }
 
   async getDocumentFile(documentId: string, versionId: string, signal?: AbortSignal) {
-    const response = await this.client.get(`/documents/${documentId}/versions/${versionId}/download`, {
-      responseType: 'blob',
+    // Use Fetch rather than Axios/XHR for a streamed binary response. XHR is
+    // intermittently reset by the public Cloudflare tunnel after the API has
+    // served the file; Fetch keeps the response stream under the browser's
+    // normal download pipeline while retaining bearer authentication.
+    const headers = new Headers();
+    const token = getSessionToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/documents/${documentId}/versions/${versionId}/download`, {
+      headers,
       signal,
-      // Downloads pass through the public tunnel and can legitimately take
-      // longer than the default API timeout for larger controlled files.
-      timeout: LONG_RUNNING_WORKFLOW_TIMEOUT_MS,
+      cache: 'no-store',
     });
-    const disposition = response.headers['content-disposition'] as string | undefined;
+    if (!response.ok) {
+      let message = `Download failed (${response.status})`;
+      try {
+        const error = await response.json() as ApiResponse;
+        message = error.error || message;
+      } catch {
+        // A proxy can return a non-JSON error page; retain the HTTP status.
+      }
+      throw new Error(message);
+    }
+    const disposition = response.headers.get('content-disposition') ?? undefined;
     const encodedFileName = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
     const quotedFileName = disposition?.match(/filename="?([^";]+)"?/i)?.[1];
     const fileName = encodedFileName ? decodeURIComponent(encodedFileName) : quotedFileName || `document-${versionId}`;
-    return { blob: response.data as Blob, fileName };
+    return { blob: await response.blob(), fileName };
   }
 
   async getDocumentPreview(documentId: string, versionId: string, signal?: AbortSignal) {
