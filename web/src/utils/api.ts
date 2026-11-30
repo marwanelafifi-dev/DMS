@@ -743,8 +743,13 @@ class APIClient {
     const link = window.document.createElement('a');
     link.href = objectUrl;
     link.download = fileName;
+    // Browsers start consuming blob URLs asynchronously after click().
+    // Revoking this URL in the same task can cancel the transfer and surface
+    // Chrome's generic "Check internet connection" download failure.
+    window.document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(objectUrl);
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
     return blob;
   }
 

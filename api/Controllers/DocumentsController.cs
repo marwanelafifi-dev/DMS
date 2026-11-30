@@ -146,7 +146,9 @@ public class DocumentsController(
                     document.OwnerId,
                     UploadedBy = document.OwnerId,
                     document.FolderId,
-                    document.CurrentVersionId,
+                    // Keep the version identifier and the joined file
+                    // metadata sourced from the same row.
+                    CurrentVersionId = currentVersion == null ? (Guid?)null : currentVersion.VersionId,
                     FileName = currentVersion == null ? string.Empty : currentVersion.FileName,
                     FileSize = currentVersion == null ? 0 : currentVersion.FileSizeBytes,
                     ContentType = currentVersion == null ? null : currentVersion.MimeType,
@@ -375,7 +377,7 @@ public class DocumentsController(
                     document.OwnerId,
                     UploadedBy = document.OwnerId,
                     document.FolderId,
-                    document.CurrentVersionId,
+                    CurrentVersionId = currentVersion?.VersionId,
                     FileName = currentVersion?.FileName ?? string.Empty,
                     FileSize = currentVersion?.FileSizeBytes ?? 0,
                     ContentType = currentVersion?.MimeType,

@@ -1385,8 +1385,17 @@ export function Documents() {
     // So: for any real server-backed document, always stream the immutable
     // original from the API. The local blob shortcuts remain for the bundled
     // sample/fixture documents, which have no server record to download from.
-    if (isServerDocumentId(libraryDocument.documentId) && libraryDocument.currentVersionId) {
-      await apiClient.downloadDocument(libraryDocument.documentId, libraryDocument.currentVersionId);
+    if (isServerDocumentId(libraryDocument.documentId)) {
+      // Older imported records can be listed before their version reference
+      // reaches the client. Resolve it once from the document endpoint rather
+      // than treating a real DMS file as a bundled sample.
+      let versionId = libraryDocument.currentVersionId;
+      if (!versionId) {
+        const response = await apiClient.getDocument(libraryDocument.documentId);
+        versionId = response.data?.currentVersionId;
+      }
+      if (!versionId) throw new Error('This document does not have an uploaded file version');
+      await apiClient.downloadDocument(libraryDocument.documentId, versionId);
       return;
     }
 
@@ -1432,9 +1441,9 @@ export function Documents() {
     try {
       await triggerFileDownload(libraryDocument);
       showSuccess('Read-only download started');
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
-      showError('This sample is not available for download');
+      showError(error?.response?.data?.error || error?.message || 'Failed to download this document');
     }
   };
 
