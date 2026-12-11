@@ -235,6 +235,12 @@ export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerNa
             </p>
           )}
 
+          {resourceKind === 'folder' && !isLoading && vpNames.length > 0 && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-800 dark:border-indigo-800 dark:bg-indigo-900/20 dark:text-indigo-300">
+              <span className="font-semibold">Assigned VP(s): {vpNames.join(', ')}</span> — automatically receive folder administrator access while assigned. Explicit deny permissions still apply.
+            </div>
+          )}
+
           {resourceKind === 'folder' && ownerName && (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
               <span className="font-semibold">Owner: {ownerName}</span> — automatically receives folder administrator access while assigned, like an assigned VP. Explicit deny permissions still apply.
@@ -251,12 +257,6 @@ export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerNa
                 <span className="font-semibold">Assigned Manager(s): None</span> — assign one or more managers from Edit Folder when this folder requires Manager Review. The folder owner remains included automatically.
               </div>
             )
-          )}
-
-          {resourceKind === 'folder' && !isLoading && vpNames.length > 0 && (
-            <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-800 dark:border-indigo-800 dark:bg-indigo-900/20 dark:text-indigo-300">
-              <span className="font-semibold">Assigned VP(s): {vpNames.join(', ')}</span> — automatically receive folder administrator access while assigned. Explicit deny permissions still apply.
-            </div>
           )}
 
           {isLoading ? (

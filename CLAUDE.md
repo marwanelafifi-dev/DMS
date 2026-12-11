@@ -1,5 +1,9 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — Folder Permissions display order
+
+- The Folder Permissions window lists assigned VP(s), then Owner, then Manager(s). This is a display-order change; Owner and VP continue to have the same folder administrator baseline, and approval stages are unchanged. It requires a web rebuild and no database migration.
+
 ## 2026-12-11 — Folder Owner and VP permission parity
 
 - The folder Owner and an assigned VP now receive the same folder Admin-level permission baseline on the exact folder and its direct files. The Owner's former special deny-proof floor was removed: explicit denies apply to both assignments. Independent global Full Access and global folder-access capabilities retain their own rules. The Folder Permissions description now explains both assignments consistently; folder ownership transfer remains a Full Access-only operation. No migration is required.

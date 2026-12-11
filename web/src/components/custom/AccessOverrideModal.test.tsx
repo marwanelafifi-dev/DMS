@@ -14,5 +14,10 @@ describe('folder permission explanations', () => {
     render(<AccessOverrideModal scope={{ folderId: 'folder' }} resourceName="Test" resourceKind="folder" ownerName="Folder Owner" vpIds={['vp']} onClose={vi.fn()} />);
     expect((await screen.findByText(/Owner: Folder Owner/)).parentElement).toHaveTextContent('automatically receives folder administrator access while assigned, like an assigned VP. Explicit deny permissions still apply.');
     expect((await screen.findByText(/Assigned VP\(s\): VP User/)).parentElement).toHaveTextContent('automatically receive folder administrator access while assigned. Explicit deny permissions still apply.');
+    const vp = screen.getByText(/Assigned VP\(s\): VP User/);
+    const owner = screen.getByText(/Owner: Folder Owner/);
+    const manager = screen.getByText(/Assigned Manager\(s\): None/);
+    expect(vp.compareDocumentPosition(owner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(owner.compareDocumentPosition(manager) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
