@@ -98,6 +98,7 @@ export interface PageAccessRoleFlags {
   canViewQaStage: boolean;
   canViewManagerStage: boolean;
   canViewFinalReleaseStage: boolean;
+  canViewVpApprovalStage: boolean;
   // Whether this role can actually approve/reject a batch, independent of any
   // per-folder role grant or File/Folder Permission override.
   canApprove: boolean;
@@ -830,6 +831,11 @@ class APIClient {
     return data;
   }
 
+  async getVpApprovalQueue(params?: any) {
+    const { data } = await this.client.get<ApiResponse>('/approvals/vp-approval-queue', { params });
+    return data;
+  }
+
   // Every action below targets exactly one document within an approval batch —
   // C-Doc Workflow stage/status is tracked per-document (see
   // 058_approval_document_stage_tracking.sql), never per-batch, so acting on one
@@ -897,6 +903,23 @@ class APIClient {
   async qaFinalRelease(approvalId: string, documentId: string, releaseNotes?: string) {
     const { data } = await this.client.post<ApiResponse>(`/approvals/${approvalId}/documents/${documentId}/qa-final-release`, {
       releaseNotes,
+    });
+    return data;
+  }
+
+  async routeToVpApproval(approvalId: string, documentId: string, releaseNotes?: string) {
+    const { data } = await this.client.post<ApiResponse>(`/approvals/${approvalId}/documents/${documentId}/route-to-vp`, { releaseNotes });
+    return data;
+  }
+
+  async vpApproveRelease(approvalId: string, documentId: string, releaseNotes?: string) {
+    const { data } = await this.client.post<ApiResponse>(`/approvals/${approvalId}/documents/${documentId}/vp-approve-release`, { releaseNotes });
+    return data;
+  }
+
+  async vpReject(approvalId: string, documentId: string, rejectionReason: string, taskTitle: string, taskDescription: string, assignee: TaskAssignee, dueDate: string, taskType?: string, priority?: string) {
+    const { data } = await this.client.post<ApiResponse>(`/approvals/${approvalId}/documents/${documentId}/vp-reject`, {
+      rejectionReason, taskTitle, taskDescription, assignToUserId: assignee.userId, assignToGroupId: assignee.groupId, dueDate, taskType, priority,
     });
     return data;
   }

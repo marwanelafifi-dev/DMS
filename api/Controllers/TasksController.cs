@@ -1065,7 +1065,12 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
                 approvalDocument.CurrentStage,
             });
 
-            var reviewerLabel = approvalDocument.CurrentStage == "manager_review" ? "Manager" : "QA";
+            var reviewerLabel = approvalDocument.CurrentStage switch
+            {
+                "manager_review" => "Manager",
+                "vp_approval" => "VP",
+                _ => "Quality",
+            };
 
             if (task.ManagerId.HasValue)
             {
@@ -1083,9 +1088,13 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             // actually blocked on this document finds out it's ready again,
             // instead of only discovering it by happening to reopen the queue.
             var resubmittedDocTitle = document?.Title;
-            Func<DmsPageAccessRole, bool> resubmitStageSelector = approvalDocument.CurrentStage == "manager_review"
-                ? r => r.CanViewManagerStage
-                : r => r.CanViewQaStage;
+            Func<DmsPageAccessRole, bool> resubmitStageSelector = approvalDocument.CurrentStage switch
+            {
+                "manager_review" => r => r.CanViewManagerStage,
+                "vp_approval" => r => r.CanViewVpApprovalStage,
+                "final_release" => r => r.CanViewFinalReleaseStage,
+                _ => r => r.CanViewQaStage,
+            };
             await notificationService.NotifyStageReviewersAsync(
                 userId,
                 task.DocumentId!.Value,

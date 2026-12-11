@@ -40,6 +40,7 @@ const NO_ACCESS_FLAGS: PageAccessRoleFlags = {
   canViewQaStage: false,
   canViewManagerStage: false,
   canViewFinalReleaseStage: false,
+  canViewVpApprovalStage: false,
   canApprove: false,
   canReject: false,
   canResolveDocumentId: false,

@@ -72,12 +72,13 @@ const PERMISSION_LABELS: Record<typeof PERMISSION_KEYS[number], string> = {
 // file/folder management actions only. Shown as their own section below, both
 // in the role card and the edit modal.
 const STAGE_KEYS = [
-  'canViewQaStage', 'canViewManagerStage', 'canViewFinalReleaseStage', 'canApprove', 'canReject', 'canResolveDocumentId',
+  'canViewQaStage', 'canViewManagerStage', 'canViewFinalReleaseStage', 'canViewVpApprovalStage', 'canApprove', 'canReject', 'canResolveDocumentId',
 ] as const;
 const STAGE_LABELS: Record<typeof STAGE_KEYS[number], string> = {
   canViewQaStage: 'QA Review (Stage 1)',
   canViewManagerStage: 'Manager Review (Stage 2)',
   canViewFinalReleaseStage: 'Final Release (Stage 3)',
+  canViewVpApprovalStage: 'VP Approval (Stage 4)',
   canApprove: 'Can Approve',
   canReject: 'Can Reject',
   canResolveDocumentId: 'Resolve Document ID (generate/enter at QA Triage)',

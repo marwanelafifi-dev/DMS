@@ -62,7 +62,7 @@ export interface Document {
   // Populated from the document's most recent approval batch (if any) — tells you
   // which stage of the C-Doc Workflow it's actually sitting in, since `status` above
   // only ever says the generic "pending_approval" for the whole review period.
-  approvalStage?: 'qa_review' | 'manager_review' | 'final_release' | 'released' | 'rejected' | null;
+  approvalStage?: 'qa_review' | 'manager_review' | 'final_release' | 'vp_approval' | 'released' | 'rejected' | null;
   approvalStatus?: 'pending' | 'correction_requested' | 'approved' | 'rejected' | null;
   department?: string;
   category?: string;
@@ -188,7 +188,7 @@ export interface Task {
   // context) without ever having one; requiring a re-upload from it too
   // would block it from ever being submitted at all.
   approvalId?: string;
-  workflowStage?: 'qa_review' | 'manager_review' | 'final_release' | 'released';
+  workflowStage?: 'qa_review' | 'manager_review' | 'final_release' | 'vp_approval' | 'released';
   document?: Document;
   // Exactly one of assignedTo / assignedToGroupId is ever set — a group
   // assignment is one shared task visible to every member.

@@ -471,6 +471,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     qa_review: 'QA Review (Stage 1)',
     manager_review: 'Manager Review (Stage 2)',
     final_release: 'Final Release (Stage 3)',
+    vp_approval: 'VP Approval (Stage 4)',
     released: 'Released',
   };
 

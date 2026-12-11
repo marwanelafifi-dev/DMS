@@ -24,6 +24,7 @@ interface ApprovalDocumentDetail {
   qaNotes?: string | null;
   managerNotes?: string | null;
   releaseNotes?: string | null;
+  vpNotes?: string | null;
   description?: string | null;
   submissionNote?: string | null;
   fileName: string;
@@ -51,7 +52,8 @@ interface ApprovalDetailViewProps {
 const STAGE_LABEL: Record<string, string> = {
   qa_review: 'QA Review (Stage 1)',
   manager_review: 'Manager Review (Stage 2)',
-  final_release: 'Final Release (Stage 3)',
+  final_release: 'Final Quality (Stage 3)',
+  vp_approval: 'VP Approval (Stage 4)',
   released: 'Released',
   rejected: 'Rejected',
 };
@@ -80,7 +82,7 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Shared decision-form state
-  const [mode, setMode] = useState<'view' | 'accept' | 'correction' | 'self-correct'>('view');
+  const [mode, setMode] = useState<'view' | 'accept' | 'route-vp' | 'correction' | 'self-correct'>('view');
   const [notes, setNotes] = useState('');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDescription, setTaskDescription] = useState('');
@@ -253,6 +255,7 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
   };
 
   const handleFinalRelease = () => runAction(() => apiClient.qaFinalRelease(approvalId, documentId, releaseNotes || undefined));
+  const handleRouteToVp = () => runAction(() => apiClient.routeToVpApproval(approvalId, documentId, releaseNotes || undefined));
 
   const handleQaFinalReject = () => {
     if (!taskTitle.trim() || !taskDescription.trim() || (!assignToUserId && !assignToGroupId) || !dueDate) {
@@ -261,6 +264,17 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
     }
     return runAction(
       () => apiClient.qaFinalReject(approvalId, documentId, notes || 'Corrections required', taskTitle, taskDescription, { userId: assignToUserId || undefined, groupId: assignToGroupId || undefined }, dueDate, taskType, priority),
+      async (data) => { if (data?.taskId && correctionTaskAttachment) await apiClient.uploadTaskAttachment(data.taskId, correctionTaskAttachment); },
+    );
+  };
+  const handleVpApproveRelease = () => runAction(() => apiClient.vpApproveRelease(approvalId, documentId, releaseNotes || undefined));
+  const handleVpReject = () => {
+    if (!taskTitle || !taskDescription || (!assignToUserId && !assignToGroupId) || !dueDate) {
+      setActionError('Complete the correction-task fields before sending it.');
+      return;
+    }
+    return runAction(
+      () => apiClient.vpReject(approvalId, documentId, notes || 'Corrections required', taskTitle, taskDescription, { userId: assignToUserId || undefined, groupId: assignToGroupId || undefined }, dueDate, taskType, priority),
       async (data) => { if (data?.taskId && correctionTaskAttachment) await apiClient.uploadTaskAttachment(data.taskId, correctionTaskAttachment); },
     );
   };
@@ -526,21 +540,29 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                 </DecisionForm>
               )}
 
-              {/* ---- Stage 3: Final Release ---- */}
+              {/* ---- Stage 3: Final Quality routing decision ---- */}
               {item.currentStage === 'final_release' && mode === 'view' && (
-                <div className="flex gap-3">
+                <div className="space-y-3">
+                  <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+                    Choose the controlled release path: release now, or route this document to VP Approval when executive sign-off is required.
+                  </p>
+                  <div className="flex flex-wrap gap-3">
                   <Button onClick={() => setMode('accept')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} className="flex-1">
-                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Final Release
+                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Release
+                  </Button>
+                  <Button onClick={() => setMode('route-vp')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} variant="secondary" className="flex-1">
+                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Route to VP Approval
                   </Button>
                   <Button onClick={() => setMode('correction')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
                     <FileX2 className="mr-1.5 inline h-4 w-4" /> Reject — Assign Correction Task
                   </Button>
+                  </div>
                 </div>
               )}
 
               {item.currentStage === 'final_release' && mode === 'accept' && (
                 <DecisionForm
-                  title="Final Release"
+                  title="Release document"
                   onCancel={resetForm}
                   onSubmit={handleFinalRelease}
                   submitLabel="Release Document"
@@ -549,6 +571,12 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                   submitTitle={!canApprove ? 'Your role does not have Approve permission' : undefined}
                 >
                   <TextAreaField label="Release notes (optional)" value={releaseNotes} onChange={setReleaseNotes} />
+                </DecisionForm>
+              )}
+
+              {item.currentStage === 'final_release' && mode === 'route-vp' && (
+                <DecisionForm title="Route to VP Approval" onCancel={resetForm} onSubmit={handleRouteToVp} submitLabel="Send to VP Approval" isSubmitting={isSubmitting} submitDisabled={!canApprove || item?.blocked} submitTitle={!canApprove ? 'Your role does not have Approve permission' : undefined}>
+                  <TextAreaField label="Quality routing notes (optional)" value={releaseNotes} onChange={setReleaseNotes} />
                 </DecisionForm>
               )}
 
@@ -571,6 +599,28 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                   submitDisabled={!canReject}
                   submitTitle={!canReject ? 'Your role does not have Reject permission' : undefined}
                 />
+              )}
+
+              {/* ---- Stage 4: VP Approval ---- */}
+              {item.currentStage === 'vp_approval' && mode === 'view' && (
+                <div className="flex flex-wrap gap-3">
+                  <Button onClick={() => setMode('accept')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} className="flex-1">
+                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Approve &amp; Release
+                  </Button>
+                  <Button onClick={() => setMode('correction')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
+                    <FileX2 className="mr-1.5 inline h-4 w-4" /> Request Correction
+                  </Button>
+                </div>
+              )}
+
+              {item.currentStage === 'vp_approval' && mode === 'accept' && (
+                <DecisionForm title="Approve and release" onCancel={resetForm} onSubmit={handleVpApproveRelease} submitLabel="Approve & Release" isSubmitting={isSubmitting} submitDisabled={!canApprove || item?.blocked} submitTitle={!canApprove ? 'Your role does not have Approve permission' : undefined}>
+                  <TextAreaField label="VP approval notes (optional)" value={releaseNotes} onChange={setReleaseNotes} />
+                </DecisionForm>
+              )}
+
+              {item.currentStage === 'vp_approval' && mode === 'correction' && (
+                <CorrectionTaskForm users={users} groups={groups} taskTitle={taskTitle} setTaskTitle={setTaskTitle} taskDescription={taskDescription} setTaskDescription={setTaskDescription} priority={priority} setPriority={setPriority} assignToUserId={assignToUserId} setAssignToUserId={setAssignToUserId} assignToGroupId={assignToGroupId} setAssignToGroupId={setAssignToGroupId} dueDate={dueDate} setDueDate={setDueDate} attachment={correctionTaskAttachment} setAttachment={setCorrectionTaskAttachment} notes={notes} setNotes={setNotes} notesLabel="VP correction reason" onCancel={resetForm} onSubmit={handleVpReject} isSubmitting={isSubmitting} submitDisabled={!canReject} submitTitle={!canReject ? 'Your role does not have Reject permission' : undefined} />
               )}
 
               {item.currentStage === 'released' && (

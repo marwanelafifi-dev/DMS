@@ -101,6 +101,9 @@ public class DmsPageAccessRole
     public bool CanViewQaStage { get; set; }
     public bool CanViewManagerStage { get; set; }
     public bool CanViewFinalReleaseStage { get; set; }
+    // A separate executive control point. Quality may route a completed final
+    // review here when an auditor-required VP sign-off is needed.
+    public bool CanViewVpApprovalStage { get; set; }
     // Whether this role can actually approve/reject a batch in whichever stage
     // it's viewing — decoupled from per-folder role grants entirely. Folder/File
     // Permission overrides and per-folder grants govern file/folder management

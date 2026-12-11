@@ -1,7 +1,7 @@
 namespace DMS.Api.Models;
 
 /// <summary>
-/// C-Doc Workflow approval batch (Stage 1 QA → Stage 2 Manager → Stage 3 Final Release)
+/// C-Doc Workflow approval batch (QA → Manager → Final Quality → optional VP Approval)
 /// </summary>
 public class DmsApproval
 {
@@ -10,7 +10,7 @@ public class DmsApproval
     public DateTime CreatedAt { get; set; }
 
     // Approval stage tracking
-    public string CurrentStage { get; set; } = "qa_review";  // qa_review | manager_review | final_release | released | rejected
+    public string CurrentStage { get; set; } = "qa_review";  // qa_review | manager_review | final_release | vp_approval | released | rejected
     public string Status { get; set; } = "pending";  // pending | approved | rejected
 
     // QA Stage 1 notes

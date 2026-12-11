@@ -9,7 +9,7 @@ import { usePageAccess } from '../../hooks/usePageAccess';
 
 const PAGE_SIZE = 10;
 
-type ApprovalTab = 'qa-queue' | 'manager-queue' | 'release-queue';
+type ApprovalTab = 'qa-queue' | 'manager-queue' | 'release-queue' | 'vp-queue';
 
 interface QueueDocument {
   documentId: string;
@@ -122,6 +122,14 @@ export function Approvals() {
   const [releaseTotalCount, setReleaseTotalCount] = useState(0);
   const [releaseTotalPages, setReleaseTotalPages] = useState(1);
 
+  // VP Approval queue (Stage 4)
+  const [vpApprovals, setVpApprovals] = useState<QueueApproval[]>([]);
+  const [vpIsLoading, setVpIsLoading] = useState(false);
+  const [vpLoadError, setVpLoadError] = useState<string | null>(null);
+  const [vpPage, setVpPage] = useState(1);
+  const [vpTotalCount, setVpTotalCount] = useState(0);
+  const [vpTotalPages, setVpTotalPages] = useState(1);
+
   const loadQaQueue = async (targetPage = qaPage) => {
     setQaIsLoading(true);
     setQaLoadError(null);
@@ -170,6 +178,22 @@ export function Approvals() {
     }
   };
 
+  const loadVpQueue = async (targetPage = vpPage) => {
+    setVpIsLoading(true);
+    setVpLoadError(null);
+    try {
+      const res = await apiClient.getVpApprovalQueue({ page: targetPage, pageSize: PAGE_SIZE });
+      const data = res.data || [];
+      setVpApprovals(data);
+      setVpTotalCount(res.totalCount ?? data.length ?? 0);
+      setVpTotalPages(res.totalPages ?? 1);
+    } catch (err: any) {
+      setVpLoadError(err.response?.data?.error || 'Failed to load VP approval queue');
+    } finally {
+      setVpIsLoading(false);
+    }
+  };
+
   const loadUsers = async () => {
     try {
       const res = await apiClient.getUsers();
@@ -192,6 +216,7 @@ export function Approvals() {
     if (access?.canViewQaStage) loadQaQueue(qaPage);
     if (access?.canViewManagerStage) loadManagerQueue(managerPage);
     if (access?.canViewFinalReleaseStage) loadReleaseQueue(releasePage);
+    if (access?.canViewVpApprovalStage) loadVpQueue(vpPage);
   };
 
   useEffect(() => {
@@ -206,8 +231,9 @@ export function Approvals() {
   const tabs: Array<{ key: ApprovalTab; label: string; count: number }> = useMemo(() => [
     ...(access?.canViewQaStage ? [{ key: 'qa-queue' as const, label: 'QA Review (Stage 1)', count: qaTotalCount }] : []),
     ...(access?.canViewManagerStage ? [{ key: 'manager-queue' as const, label: 'Manager Review (Stage 2)', count: managerTotalCount }] : []),
-    ...(access?.canViewFinalReleaseStage ? [{ key: 'release-queue' as const, label: 'Final Release (Stage 3)', count: releaseTotalCount }] : []),
-  ], [access, qaTotalCount, managerTotalCount, releaseTotalCount]);
+    ...(access?.canViewFinalReleaseStage ? [{ key: 'release-queue' as const, label: 'Final Quality (Stage 3)', count: releaseTotalCount }] : []),
+    ...(access?.canViewVpApprovalStage ? [{ key: 'vp-queue' as const, label: 'VP Approval (Stage 4)', count: vpTotalCount }] : []),
+  ], [access, qaTotalCount, managerTotalCount, releaseTotalCount, vpTotalCount]);
 
   useEffect(() => {
     if (!access) return;
@@ -240,8 +266,9 @@ export function Approvals() {
     if (tab === 'qa-queue') loadQaQueue(qaPage);
     else if (tab === 'manager-queue') loadManagerQueue(managerPage);
     else if (tab === 'release-queue') loadReleaseQueue(releasePage);
+    else if (tab === 'vp-queue') loadVpQueue(vpPage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, qaPage, managerPage, releasePage]);
+  }, [tab, qaPage, managerPage, releasePage, vpPage]);
 
   return (
     <div className="min-w-0 space-y-5 overflow-hidden">
@@ -323,20 +350,37 @@ export function Approvals() {
         />
       )}
 
-      {/* Final Release Queue (Stage 3) */}
+      {/* Final Quality Queue (Stage 3) */}
       {tab === 'release-queue' && (
         <ApprovalQueueTable
           approvals={releaseApprovals}
           isLoading={releaseIsLoading}
           loadError={releaseLoadError}
           onRetry={() => loadReleaseQueue()}
-          emptyLabel="No documents awaiting final release"
+          emptyLabel="No documents awaiting final-quality decision"
           page={releasePage}
           totalPages={releaseTotalPages}
           totalCount={releaseTotalCount}
           onPageChange={setReleasePage}
-          actionLabel="Release"
+          actionLabel="Review"
           originTab="release-queue"
+          onAction={(approvalId, documentId) => { setSelectedApprovalId(approvalId); setFocusDocumentId(documentId); }}
+        />
+      )}
+
+      {tab === 'vp-queue' && (
+        <ApprovalQueueTable
+          approvals={vpApprovals}
+          isLoading={vpIsLoading}
+          loadError={vpLoadError}
+          onRetry={() => loadVpQueue()}
+          emptyLabel="No documents awaiting VP approval"
+          page={vpPage}
+          totalPages={vpTotalPages}
+          totalCount={vpTotalCount}
+          onPageChange={setVpPage}
+          actionLabel="Review"
+          originTab="vp-queue"
           onAction={(approvalId, documentId) => { setSelectedApprovalId(approvalId); setFocusDocumentId(documentId); }}
         />
       )}
