@@ -164,7 +164,7 @@ public class RBACMiddleware
         // role (dms_users.role) is page/feature access only and no longer a
         // folder-role fallback — except a role with BypassFolderPermissions
         // ("Full Access"), which acts as Admin everywhere.
-        var effectiveRole = await ResolveEffectiveFolderRoleAsync(dbContext, permission, user);
+        var effectiveRole = await ResolveEffectiveFolderRoleAsync(dbContext, permission, user, document.FolderId);
 
         // POST /{id}/upload is used both to attach a brand-new document's
         // very first version (immediately after creation) and to replace an
@@ -260,7 +260,7 @@ public class RBACMiddleware
         // Folder-specific grant wins; otherwise only a BypassFolderPermissions
         // ("Full Access") role acts as Admin here — the global role itself is
         // page/feature access only, not a folder-role fallback.
-        var effectiveRole = await ResolveEffectiveFolderRoleAsync(dbContext, permission, user);
+        var effectiveRole = await ResolveEffectiveFolderRoleAsync(dbContext, permission, user, folderId);
 
         bool roleAllowed;
         string action;
@@ -297,8 +297,10 @@ public class RBACMiddleware
     // whose BypassFolderPermissions flag is set ("Full Access") gets treated
     // as Admin — every other role has zero folder-content access by default,
     // matching "managed by each folder permission using users or groups".
-    private static async Task<string?> ResolveEffectiveFolderRoleAsync(DmsContext dbContext, DmsFolderPermission? permission, DmsUser user)
+    private static async Task<string?> ResolveEffectiveFolderRoleAsync(DmsContext dbContext, DmsFolderPermission? permission, DmsUser user, Guid folderId)
     {
+        if (await AccessOverrideService.HasAssignedFolderVpAsync(dbContext, user, folderId))
+            return FolderRoles.Admin;
         if (permission != null)
             return permission.Role;
 

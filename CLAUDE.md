@@ -1,8 +1,13 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — Automatic folder access for assigned VPs
+
+- At the user's explicit request, an active user with the VP role who is assigned as a folder VP now receives the folder's Admin-level permission baseline automatically, including its direct documents. The grant is evaluated from the current assignment, so removing the assignment or VP role removes this automatic access without changing independently granted permissions. Explicit deny overrides still apply. The assignment does not grant access to parent, sibling or existing child folders, or global Full Access capabilities. Existing folder VP assignments take effect after the API update; no migration is required.
+- VP routing still requires the role's Document Workflow, VP Approval and Approve capabilities. Ownership transfer and other global-only actions retain their existing rules. Verify assignment, removal, read/preview and edit behavior against an isolated PostgreSQL staging environment; unit tests do not replace this integration check.
+
 ## 2026-12-11 — VP reviewer picker
 
-- The Edit Folder VP reviewer picker now offers active users assigned the `VP` role, rather than every active user. New assignments are also validated by the API. Previously assigned reviewers remain visible and can be retained or removed, including inactive users or users whose role changed; no existing assignments are automatically deleted. Assigned reviewers still need VP Approval, Approve, Document Workflow and folder read access to receive work. No SQL migration is required.
+- The Edit Folder VP reviewer picker now offers active users assigned the `VP` role, rather than every active user. New assignments are also validated by the API. Previously assigned reviewers remain visible and can be retained or removed, including inactive users or users whose role changed; no existing assignments are automatically deleted. Assigned reviewers still need VP Approval, Approve and Document Workflow permissions; folder access is automatic as described above. No SQL migration is required.
 
 ## 2026-12-11 — Evidence links and Recycle Bin references
 
@@ -12,7 +17,7 @@
 
 ## 2026-12-11 — VP approval, release controls, Dashboard and Recycle Bin
 
-- Final Quality can release a document directly or route it to VP Approval. VP reviewers are assigned per folder and need the VP-stage, Approve, Document Workflow and folder-read permissions. VP approval releases the document; see `docs/UBUNTU_DEPLOYMENT.md` for setup and deployment.
+- Final Quality can release a document directly or route it to VP Approval. VP reviewers are assigned per folder and need the VP-stage, Approve and Document Workflow permissions. Assigned VPs receive folder access automatically as described above. VP approval releases the document; see `docs/UBUNTU_DEPLOYMENT.md` for setup and deployment.
 - Legacy approval and rejection paths were disabled so they cannot bypass the controlled workflow. Release updates the document and its current version, and workflow decisions and their audit records are saved together. Migration `144_fix_released_current_version_status.sql` repairs only unambiguous current versions with a matching approved workflow; it does not invent approval history.
 - Existing databases need the unapplied migrations `142_vp_approval_stage.sql`, `143_folder_vp_assignments.sql` and `144_fix_released_current_version_status.sql`, in that order, before rebuilding the API and web. Migration 142 re-grants VP-stage visibility to Full Access if rerun. The user will handle the Ubuntu deployment.
 - The Dashboard loads all task and permitted approval-queue pages, includes group-assigned tasks and the folder-scoped VP queue, and reports unavailable counts when requests fail. The document library and search show the VP Approval stage.

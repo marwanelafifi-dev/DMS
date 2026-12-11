@@ -28,8 +28,12 @@ docker compose up -d --no-deps --build api web
 ```
 
 Create the VP role and assign eligible VP reviewers to each relevant folder.
-Reviewers also need Document Workflow, VP Approval, Approve and folder read
-access. Existing VP-stage documents need folder assignments before a VP can
+Reviewers also need Document Workflow, VP Approval and Approve permissions.
+An active user with the VP role assigned to a folder receives Admin-level
+access to that folder and its direct files. This is derived from the VP
+assignment and does not replace independently granted permissions. Explicit
+deny overrides still apply; access does not automatically extend to other
+folders. Existing VP-stage documents need folder assignments before a VP can
 see or act on them. Direct legacy submission/approval/rejection and bulk
 approval/rejection no longer perform decisions; use Document Workflow. Bulk
 download and delete remain available. Review any previously submitted legacy

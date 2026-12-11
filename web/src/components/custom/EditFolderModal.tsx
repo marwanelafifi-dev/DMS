@@ -193,7 +193,7 @@ export function EditFolderModal({
           </Field>
           <Field label="VP reviewer(s)">
             <div className="rounded border border-gray-300 p-2 dark:border-slate-600">
-              <p className="mb-2 text-xs text-gray-600 dark:text-slate-300">Select active users with the VP role. They also need VP Approval and Approve permissions and folder read access.</p>
+              <p className="mb-2 text-xs text-gray-600 dark:text-slate-300">Select active users with the VP role. Assigned VPs automatically receive folder administrator access to this folder and its files. Their role also needs Document Workflow, VP Approval and Approve permissions.</p>
               <input value={vpSearch} onChange={(e) => setVpSearch(e.target.value)} className={inputClass} placeholder="Search VP reviewers..." aria-label="Search VP reviewers" />
               <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
                 {eligibleVps.map((u) => (

@@ -812,9 +812,7 @@ public class DocumentsController(
             // exist to gate on), so RBACMiddleware never sees this request —
             // check the dynamic Upload flag here instead, same pattern as
             // FoldersController.CreateFolder / TasksController.CreateTask.
-            var folderPermission = await context.FolderPermissions
-                .FirstOrDefaultAsync(p => p.FolderId == req.FolderId && p.UserId == userId);
-            var effectiveRole = folderPermission?.Role ?? await GetEffectiveRoleAsync(context, userId, req.FolderId);
+            var effectiveRole = await GetEffectiveRoleAsync(context, userId, req.FolderId);
             var roleAllowsUpload = await HasRolePermissionAsync(context, effectiveRole, rp => rp.Upload);
 
             if (!await accessOverrideService.ResolveAsync(userId, null, req.FolderId, AccessOverrideActions.Write, roleAllowsUpload))
@@ -979,9 +977,7 @@ public class DocumentsController(
                 }
 
                 var userId = GetCurrentUserId();
-                var folderPermission = await context.FolderPermissions
-                    .FirstOrDefaultAsync(p => p.FolderId == document.FolderId && p.UserId == userId);
-                var effectiveRole = folderPermission?.Role ?? await GetEffectiveRoleAsync(context, userId, document.FolderId);
+                var effectiveRole = await GetEffectiveRoleAsync(context, userId, document.FolderId);
                 var roleAllowsUpload = await HasRolePermissionAsync(context, effectiveRole, rp => rp.Upload);
                 var canReplaceFromUpdatedFile = await accessOverrideService.ResolveAsync(
                     userId,

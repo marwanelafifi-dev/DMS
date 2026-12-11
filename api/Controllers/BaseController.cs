@@ -49,6 +49,9 @@ public class BaseController : ControllerBase
     // grant needed. With neither, there is no access.
     protected static async Task<string?> GetEffectiveRoleAsync(DmsContext context, Guid userId, Guid? folderId)
     {
+        var user = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId);
+        if (await AccessOverrideService.HasAssignedFolderVpAsync(context, user, folderId))
+            return FolderRoles.Admin;
         if (folderId.HasValue)
         {
             var grant = await context.FolderPermissions
@@ -58,7 +61,6 @@ public class BaseController : ControllerBase
                 return grant.Role;
         }
 
-        var user = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId);
         if (user?.Role == null)
             return null;
 
@@ -163,6 +165,15 @@ public class BaseController : ControllerBase
         var ownedFolderIds = await context.Folders.AsNoTracking()
             .Where(f => f.OwnerId == userId).Select(f => f.FolderId).ToListAsync();
         folderIds.UnionWith(ownedFolderIds);
+
+        // Folder-scoped VP assignments provide access to that folder,
+        // but never to its parent, siblings or descendants automatically.
+        if (user?.IsActive == true && string.Equals(user.Role?.Trim(), "VP", StringComparison.OrdinalIgnoreCase))
+        {
+            var vpFolderIds = await context.FolderVps.AsNoTracking()
+                .Where(v => v.UserId == userId).Select(v => v.FolderId).ToListAsync();
+            folderIds.UnionWith(vpFolderIds);
+        }
 
         // A Deny-Read override must be able to take a folder back OUT of view
         // even when the user already holds a per-folder role grant on it (e.g.

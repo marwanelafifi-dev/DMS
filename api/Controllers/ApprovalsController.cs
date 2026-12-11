@@ -65,7 +65,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             .Join(context.PageAccessRoles.Where(r => r.CanViewApprovals && r.CanViewVpApprovalStage && r.CanApprove), u => u.Role, r => r.Role, (u, _) => u.UserId)
             .ToListAsync();
         foreach (var reviewerId in reviewerIds)
-            if (await HasFolderReadAccessAsync(context, accessOverrideService, reviewerId, folderId.Value)) return true;
+            if (await accessOverrideService.HasFolderReadAccessAsync(reviewerId, folderId.Value)
+                && await accessOverrideService.HasDocumentReadAccessAsync(reviewerId, documentId, folderId.Value)) return true;
         return false;
     }
 
@@ -1139,7 +1140,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 return Conflict(new { success = false, error = "This document is no longer awaiting a final-quality decision." });
 
             if (!await HasEligibleFolderVpAsync(documentId))
-                return BadRequest(new { success = false, error = "Assign an active VP reviewer with VP Approval, Approve, Document Workflow, and folder read access in Edit Folder before routing this document." });
+                return BadRequest(new { success = false, error = "Assign an active VP reviewer with VP Approval, Approve and Document Workflow permissions in Edit Folder. Check folder and file read restrictions if routing is still blocked." });
 
             var blockingTask = await GetOpenLinkedTaskAsync(documentId);
             if (blockingTask != null) return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask });

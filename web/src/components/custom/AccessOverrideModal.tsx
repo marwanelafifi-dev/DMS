@@ -97,10 +97,11 @@ interface AccessOverrideModalProps {
   // ResolveAsync's OwnerExcludedActions for exactly what this grants).
   ownerName?: string;
   managerIds?: string[];
+  vpIds?: string[];
   onClose: () => void;
 }
 
-export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerName, managerIds = [], onClose }: AccessOverrideModalProps) {
+export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerName, managerIds = [], vpIds = [], onClose }: AccessOverrideModalProps) {
   const { showSuccess, showError } = useToast();
   // A folder-scoped override shows both sections (folder actions + cascaded
   // file actions); a file-scoped override only shows the file section. A few
@@ -112,7 +113,7 @@ export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerNa
     : FILE_LEVEL_FIELDS;
 
   const [overrides, setOverrides] = useState<AccessOverride[]>([]);
-  const [users, setUsers] = useState<Array<{ userId: string; fullName: string }>>([]);
+  const [users, setUsers] = useState<Array<{ userId: string; fullName: string; role?: string | null; isActive?: boolean }>>([]);
   const [groups, setGroups] = useState<Array<{ groupId: string; name: string }>>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -135,6 +136,7 @@ export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerNa
   const managerNames = managerIds
     .map((managerId) => users.find((user) => user.userId === managerId)?.fullName)
     .filter((name): name is string => Boolean(name));
+  const vpNames = users.filter((user) => vpIds.includes(user.userId) && user.isActive !== false && user.role?.trim().toLowerCase() === 'vp').map((user) => user.fullName);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -251,6 +253,12 @@ export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerNa
                 <span className="font-semibold">Assigned Manager(s): None</span> — assign one or more managers from Edit Folder when this folder requires Manager Review. The folder owner remains included automatically.
               </div>
             )
+          )}
+
+          {resourceKind === 'folder' && !isLoading && vpNames.length > 0 && (
+            <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-800 dark:border-indigo-800 dark:bg-indigo-900/20 dark:text-indigo-300">
+              <span className="font-semibold">Assigned VP(s): {vpNames.join(', ')}</span> — automatically receive folder administrator access while assigned. Explicit deny permissions still apply.
+            </div>
           )}
 
           {isLoading ? (

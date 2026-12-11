@@ -17,6 +17,15 @@ namespace DMS.Api.Services;
 //   3. With no applicable override at all, the role's own default stands.
 public class AccessOverrideService(DmsContext context)
 {
+    // A VP assignment is an Admin-level grant only on the exact folder. It is
+    // derived rather than stored in FolderPermissions so removing the VP or
+    // changing their role cannot destroy an unrelated grant.
+    public static Task<bool> HasAssignedFolderVpAsync(DmsContext context, DmsUser? user, Guid? folderId)
+    {
+        if (!VpFolderAccessRules.CanHaveAssignedAccess(user, folderId))
+            return Task.FromResult(false);
+        return context.FolderVps.AsNoTracking().AnyAsync(v => v.FolderId == folderId!.Value && v.UserId == user!.UserId);
+    }
     private static readonly Func<DmsAccessOverride, bool?> NoSelector = _ => null;
 
     // A folder's Owner (see EditFolderModal) gets a guaranteed floor of
@@ -173,6 +182,7 @@ public class AccessOverrideService(DmsContext context)
         }
 
         var hasGrant = await context.FolderPermissions.AsNoTracking().AnyAsync(p => p.UserId == userId && p.FolderId == folderId);
+        if (!hasGrant && await HasAssignedFolderVpAsync(context, user, folderId)) hasGrant = true;
         if (!hasGrant && (pageAccessRole?.CanReadAllFolders == true || pageAccessRole?.CanReadWriteAllFolders == true))
             hasGrant = true;
         if (!hasGrant)
