@@ -48,6 +48,10 @@ export function EditFolderModal({
       return selectedDifference || a.fullName.localeCompare(b.fullName);
     });
   const selectedManagers = users.filter((u) => managerIds.includes(u.userId));
+  const eligibleVps = users
+    .filter((u) => vpIds.includes(u.userId) || (u.isActive !== false && u.role?.trim().toLowerCase() === 'vp'))
+    .filter((u) => u.fullName.toLowerCase().includes(vpSearch.trim().toLowerCase()))
+    .sort((a, b) => Number(vpIds.includes(b.userId)) - Number(vpIds.includes(a.userId)) || a.fullName.localeCompare(b.fullName));
 
   useEffect(() => {
     let cancelled = false;
@@ -55,7 +59,7 @@ export function EditFolderModal({
       setIsLoading(true);
       try {
         const [usersRes, departmentRes, folderRes, permissionsRes] = await Promise.all([
-          apiClient.getUsers(),
+          apiClient.getUsers({ activeOnly: false }),
           apiClient.getDropdownList('department'),
           apiClient.getFolder(folderId),
           apiClient.getMyEffectivePermissions(folderId),
@@ -134,7 +138,7 @@ export function EditFolderModal({
           <Field label="Owner">
             <select value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={inputClass} disabled={isLoading || !canChangeOwner}>
               <option value="">Select…</option>
-              {users.map((u) => <option key={u.userId} value={u.userId}>{u.fullName}</option>)}
+              {users.filter((u) => u.isActive !== false || u.userId === ownerId).map((u) => <option key={u.userId} value={u.userId}>{u.fullName}</option>)}
             </select>
             {!canChangeOwner && (
               <p className="mt-1 text-xs text-gray-500 dark:text-slate-400">Only a Full Access administrator can change the folder owner.</p>
@@ -189,17 +193,16 @@ export function EditFolderModal({
           </Field>
           <Field label="VP reviewer(s)">
             <div className="rounded border border-gray-300 p-2 dark:border-slate-600">
-              <p className="mb-2 text-xs text-gray-600 dark:text-slate-300">Assigned reviewers receive documents routed to VP Approval for this folder. They also need VP Approval and Approve permissions and folder read access.</p>
-              <input value={vpSearch} onChange={(e) => setVpSearch(e.target.value)} className={inputClass} placeholder="Search users..." aria-label="Search VP reviewers" />
+              <p className="mb-2 text-xs text-gray-600 dark:text-slate-300">Select active users with the VP role. They also need VP Approval and Approve permissions and folder read access.</p>
+              <input value={vpSearch} onChange={(e) => setVpSearch(e.target.value)} className={inputClass} placeholder="Search VP reviewers..." aria-label="Search VP reviewers" />
               <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
-                {users.filter((u) => (u.isActive !== false || vpIds.includes(u.userId)) && u.fullName.toLowerCase().includes(vpSearch.trim().toLowerCase()))
-                  .sort((a, b) => Number(vpIds.includes(b.userId)) - Number(vpIds.includes(a.userId)) || a.fullName.localeCompare(b.fullName))
-                  .map((u) => (
+                {eligibleVps.map((u) => (
                     <label key={u.userId} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-white/5">
                       <input type="checkbox" checked={vpIds.includes(u.userId)} onChange={(e) => setVpIds((current) => e.target.checked ? [...current, u.userId] : current.filter((id) => id !== u.userId))} />
-                      {u.fullName}{u.role ? ` (${u.role})` : ''}{u.isActive === false ? ' — inactive' : ''}
+                      {u.fullName}{u.role ? ` (${u.role})` : ''}{u.isActive === false ? ' — inactive' : ''}{u.role?.trim().toLowerCase() !== 'vp' ? ' — existing assignment' : ''}
                     </label>
                   ))}
+                {eligibleVps.length === 0 && <p className="px-2 py-2 text-xs text-gray-500">No matching VP users. Assign the VP role to an active user first.</p>}
               </div>
               <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">{vpIds.length} selected. Assignments apply to this folder only.</p>
             </div>

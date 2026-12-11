@@ -636,12 +636,15 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
             if (req.VpIds != null)
             {
                 var vpIds = req.VpIds.Distinct().ToList();
-                var activeCount = await context.Users.CountAsync(u => vpIds.Contains(u.UserId) && u.IsActive);
-                if (activeCount != vpIds.Count)
-                    return BadRequest(new { success = false, error = "Every selected VP must be an active user" });
                 var existing = await context.FolderVps.Where(v => v.FolderId == id).ToListAsync();
+                // Preserve existing assignments for review, but only permit
+                // active users with the VP role to be newly assigned.
+                var newIds = vpIds.Where(userId => existing.All(v => v.UserId != userId)).ToList();
+                var eligibleCount = await context.Users.CountAsync(u => newIds.Contains(u.UserId) && u.IsActive && u.Role != null && u.Role.Trim().ToLower() == "vp");
+                if (eligibleCount != newIds.Count)
+                    return BadRequest(new { success = false, error = "New VP reviewers must be active users assigned the VP role" });
                 context.FolderVps.RemoveRange(existing.Where(v => !vpIds.Contains(v.UserId)));
-                context.FolderVps.AddRange(vpIds.Where(userId => existing.All(v => v.UserId != userId))
+                context.FolderVps.AddRange(newIds
                     .Select(userId => new DmsFolderVp { FolderId = id, UserId = userId }));
             }
 

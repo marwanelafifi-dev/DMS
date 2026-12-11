@@ -1,5 +1,9 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — VP reviewer picker
+
+- The Edit Folder VP reviewer picker now offers active users assigned the `VP` role, rather than every active user. New assignments are also validated by the API. Previously assigned reviewers remain visible and can be retained or removed, including inactive users or users whose role changed; no existing assignments are automatically deleted. Assigned reviewers still need VP Approval, Approve, Document Workflow and folder read access to receive work. No SQL migration is required.
+
 ## 2026-12-11 — Evidence links and Recycle Bin references
 
 - A deleted process document may still be referenced by evidence; previously the Recycle Bin correctly blocked the purge but the evidence-link API hid the deleted target. The link view and Evidence folder's Supports process column now include accessible deleted targets with a Recycle Bin label. Folder and file read permissions still apply.
