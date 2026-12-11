@@ -9,8 +9,16 @@ namespace DMS.Api.Controllers;
 
 [ApiController]
 [Route("api/approvals")]
-public class ApprovalsController(DmsContext context, AuditService auditService, AccessOverrideService accessOverrideService, MinioService minioService, NotificationService notificationService, TaskService taskService) : BaseController
+public class ApprovalsController(DmsContext context, AuditService auditService, AccessOverrideService accessOverrideService, MinioService minioService, NotificationService notificationService, TaskService taskService, ILogger<ApprovalsController> logger) : BaseController
 {
+    // Notification delivery is supplementary and happens after the decision
+    // and its audit entry have committed. Do not report a committed decision
+    // as failed merely because notification delivery is unavailable.
+    private async Task NotifyAfterCommitAsync(Func<Task> send)
+    {
+        try { await send(); }
+        catch (Exception ex) { logger.LogWarning(ex, "A workflow decision committed but a notification failed"); }
+    }
     // A role's CanViewApprovals only says whether the C-Doc Workflow page exists for
     // them at all — stage-specific flags scope
     // it down to individual stage tabs (e.g. Manager only ever needed Stage 2), and
@@ -43,6 +51,22 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
         if (!folderId.HasValue) return false;
         return await context.Folders.AnyAsync(f => f.FolderId == folderId && f.OwnerId == userId)
             || await context.FolderManagers.AnyAsync(m => m.FolderId == folderId && m.UserId == userId);
+    }
+
+    private Task<bool> IsAssignedFolderVpAsync(Guid userId, Guid documentId) =>
+        context.Documents.AnyAsync(d => d.DocumentId == documentId && context.FolderVps.Any(v => v.FolderId == d.FolderId && v.UserId == userId));
+
+    private async Task<bool> HasEligibleFolderVpAsync(Guid documentId)
+    {
+        var folderId = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => (Guid?)d.FolderId).FirstOrDefaultAsync();
+        if (!folderId.HasValue) return false;
+        var reviewerIds = await context.FolderVps.Where(v => v.FolderId == folderId.Value)
+            .Join(context.Users.Where(u => u.IsActive && u.Role != null), v => v.UserId, u => u.UserId, (_, u) => u)
+            .Join(context.PageAccessRoles.Where(r => r.CanViewApprovals && r.CanViewVpApprovalStage && r.CanApprove), u => u.Role, r => r.Role, (u, _) => u.UserId)
+            .ToListAsync();
+        foreach (var reviewerId in reviewerIds)
+            if (await HasFolderReadAccessAsync(context, accessOverrideService, reviewerId, folderId.Value)) return true;
+        return false;
     }
 
     private async Task<string?> GetFolderApprovalRoutingErrorAsync(Guid folderId)
@@ -165,6 +189,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
         {
             var userId = GetCurrentUserId();
 
+            if (request.DocumentIds is not { Count: > 0 })
+                return BadRequest(new { success = false, error = "Select at least one document for approval." });
+
             // Validate every requested document exists. Ownership is not a
             // submission gate: Submit for Approval is an explicit effective
             // file/folder permission and may intentionally be granted to a
@@ -211,12 +238,16 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                     return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Submit for Approval permission" });
             }
 
-            // Get latest versions
+            // The workflow must review the current version, not merely the
+            // most recently created historical version.
+            var currentVersionIds = documents.Where(d => d.CurrentVersionId.HasValue).Select(d => d.CurrentVersionId!.Value).ToList();
             var versions = await context.DocumentVersions
-                .Where(v => request.DocumentIds.Contains(v.DocumentId))
-                .GroupBy(v => v.DocumentId)
-                .Select(g => g.OrderByDescending(v => v.CreatedAt).First())
+                .Where(v => currentVersionIds.Contains(v.VersionId))
                 .ToListAsync();
+            if (versions.Count != documents.Count || documents.Any(d => !d.CurrentVersionId.HasValue || versions.All(v => v.DocumentId != d.DocumentId || v.VersionId != d.CurrentVersionId)))
+                return BadRequest(new { success = false, error = "Every document must have a current file version before submission." });
+            if (versions.Any(v => v.IsCheckedOut))
+                return Conflict(new { success = false, error = "Check in each file before submitting it for approval." });
 
             // Create approval batch
             var approval = new DmsApproval
@@ -259,11 +290,16 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             }
 
             context.Approvals.Add(approval);
+            auditService.StageEntry(userId, "DOCUMENT_SUBMITTED_FOR_APPROVAL", new
+            {
+                approvalId = approval.ApprovalId,
+                documentCount = documents.Count,
+            });
             try
             {
                 await context.SaveChangesAsync();
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "ux_dms_approval_documents_one_active_per_document" })
             {
                 // The partial unique index from migration 090 is the final
                 // defense when two submissions pass the friendly pre-check
@@ -271,20 +307,13 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 return Conflict(new { success = false, error = "One or more selected documents are already under approval. Refresh the page and try again." });
             }
 
-            // Audit
-            await auditService.LogAsync(userId, "DOCUMENT_SUBMITTED_FOR_APPROVAL", new
-            {
-                approvalId = approval.ApprovalId,
-                documentCount = documents.Count,
-            });
-
             // Real gap found live: submitting a brand-new document never told
             // QA anything landed in their queue at all — every later stage
             // transition (QA accept, Manager approve, Manager self-correct)
             // already notifies the next stage's reviewers, but the very first
             // stage had no equivalent "something is waiting for you" ping.
             foreach (var document in documents)
-                await notificationService.NotifyStageReviewersAsync(userId, document.DocumentId, "A document is waiting for QA Review", document.Title, r => r.CanViewQaStage);
+                await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, document.DocumentId, "A document is waiting for QA Review", document.Title, r => r.CanViewQaStage));
 
             return Ok(new
             {
@@ -332,6 +361,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             if (approvalDocument.CurrentStage == "manager_review" && !await IsFolderOwnerOrManagerAsync(userId, documentId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's owner or assigned managers can review this document" });
+
+            if (approvalDocument.CurrentStage == "vp_approval" && !await IsAssignedFolderVpAsync(userId, documentId))
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's assigned VP reviewers can review this document" });
 
             if (approvalDocument.Document != null && !await HasFolderReadAccessAsync(context, accessOverrideService, userId, approvalDocument.Document.FolderId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have access to this document's folder" });
@@ -422,6 +454,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
         if (stage == "manager_review")
             query = query.Where(ad => context.Folders.Any(f => f.FolderId == ad.Document!.FolderId && f.OwnerId == userId)
                 || context.FolderManagers.Any(m => m.FolderId == ad.Document!.FolderId && m.UserId == userId));
+        if (stage == "vp_approval")
+            query = query.Where(ad => context.FolderVps.Any(v => v.FolderId == ad.Document!.FolderId && v.UserId == userId));
 
         query = query.OrderByDescending(ad => ad.UpdatedAt);
 
@@ -573,8 +607,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanViewQaStage))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have access to the QA Review stage" });
 
-            if (approvalDocument.CurrentStage != "qa_review")
-                return BadRequest(new { success = false, error = "This document is not in QA review stage" });
+            if (approvalDocument.CurrentStage != "qa_review" || approvalDocument.Status != "pending")
+                return Conflict(new { success = false, error = "This document is no longer awaiting a QA decision." });
 
             var qaAcceptBlockingTask = await GetOpenLinkedTaskAsync(documentId);
             if (qaAcceptBlockingTask != null)
@@ -586,8 +620,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.QaNotes = request.Notes;
 
             await CompleteOpenTasksForApprovalAsync(approvalId, documentId, userId);
-
-            await context.SaveChangesAsync();
+            var acceptedDocTitle = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => d.Title).FirstOrDefaultAsync();
 
             await auditService.LogAsync(userId, "QA_ACCEPTED", new
             {
@@ -596,11 +629,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 notes = request.Notes,
             });
 
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review.");
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review.");
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review."));
 
-            var acceptedDocTitle = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => d.Title).FirstOrDefaultAsync();
-            await notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Manager Review", acceptedDocTitle, r => r.CanViewManagerStage, folderManagersOnly: true);
+            await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Manager Review", acceptedDocTitle, r => r.CanViewManagerStage, folderManagersOnly: true));
 
             return Ok(new
             {
@@ -680,10 +712,6 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             };
 
             context.Tasks.Add(task);
-            await context.SaveChangesAsync();
-
-            await NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you");
-
             await auditService.LogAsync(userId, "QA_CORRECTION_REQUESTED", new
             {
                 approvalId,
@@ -692,8 +720,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 notes = request.Notes,
             });
 
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "QA requested a correction on your document", request.Notes);
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "QA requested a correction on your document", request.Notes);
+            await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you"));
+
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "QA requested a correction on your document", request.Notes));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "QA requested a correction on your document", request.Notes));
 
             return Ok(new
             {
@@ -744,8 +774,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanViewManagerStage))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have access to the Manager Review stage" });
 
-            if (approvalDocument.CurrentStage != "manager_review")
-                return BadRequest(new { success = false, error = "This document is not in manager review stage" });
+            if (approvalDocument.CurrentStage != "manager_review" || approvalDocument.Status != "pending")
+                return Conflict(new { success = false, error = "This document is no longer awaiting a manager decision." });
 
             var managerApproveBlockingTask = await GetOpenLinkedTaskAsync(documentId);
             if (managerApproveBlockingTask != null)
@@ -757,8 +787,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.ManagerNotes = request.Notes;
 
             await CompleteOpenTasksForApprovalAsync(approvalId, documentId, userId);
-
-            await context.SaveChangesAsync();
+            var managerApprovedDocTitle = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => d.Title).FirstOrDefaultAsync();
 
             await auditService.LogAsync(userId, "MANAGER_APPROVED", new
             {
@@ -767,11 +796,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 notes = request.Notes,
             });
 
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release.");
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release.");
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release."));
 
-            var managerApprovedDocTitle = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => d.Title).FirstOrDefaultAsync();
-            await notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Final Release", managerApprovedDocTitle, r => r.CanViewFinalReleaseStage);
+            await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Final Release", managerApprovedDocTitle, r => r.CanViewFinalReleaseStage));
 
             return Ok(new
             {
@@ -850,10 +878,6 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             };
 
             context.Tasks.Add(task);
-            await context.SaveChangesAsync();
-
-            await NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you");
-
             await auditService.LogAsync(userId, "MANAGER_REJECTED", new
             {
                 approvalId,
@@ -862,8 +886,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 reason = request.RejectionReason,
             });
 
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected by the Manager", request.RejectionReason);
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was rejected by the Manager", request.RejectionReason);
+            await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you"));
+
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected by the Manager", request.RejectionReason));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was rejected by the Manager", request.RejectionReason));
 
             return Ok(new
             {
@@ -921,8 +947,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanViewManagerStage))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have access to the Manager Review stage" });
 
-            if (approvalDocument.CurrentStage != "manager_review")
-                return BadRequest(new { success = false, error = "This document is not in manager review stage" });
+            if (approvalDocument.CurrentStage != "manager_review" || approvalDocument.Status != "pending")
+                return Conflict(new { success = false, error = "This document is no longer awaiting a manager decision." });
 
             var selfCorrectBlockingTask = await GetOpenLinkedTaskAsync(documentId);
             if (selfCorrectBlockingTask != null)
@@ -977,8 +1003,6 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             await CompleteOpenTasksForApprovalAsync(approvalId, document.DocumentId, userId);
 
-            await context.SaveChangesAsync();
-
             await auditService.LogAsync(userId, "MANAGER_SELF_CORRECTED", new
             {
                 approvalId,
@@ -988,9 +1012,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 reason = rejectionReason,
             });
 
-            await notificationService.NotifyDocumentOwnerAsync(document.DocumentId, userId, "The Manager corrected your document directly", "Now moving to Final Release.");
-            await notificationService.NotifyDocumentSubmitterAsync(document.DocumentId, userId, "The Manager corrected your document directly", "Now moving to Final Release.");
-            await notificationService.NotifyStageReviewersAsync(userId, document.DocumentId, "A document is waiting for Final Release", document.Title, r => r.CanViewFinalReleaseStage);
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(document.DocumentId, userId, "The Manager corrected your document directly", "Now moving to Final Release."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(document.DocumentId, userId, "The Manager corrected your document directly", "Now moving to Final Release."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, document.DocumentId, "A document is waiting for Final Release", document.Title, r => r.CanViewFinalReleaseStage));
 
             return Ok(new
             {
@@ -1035,8 +1059,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanViewFinalReleaseStage))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have access to the Final Release stage" });
 
-            if (approvalDocument.CurrentStage != "final_release")
-                return BadRequest(new { success = false, error = "This document is not in final release stage" });
+            if (approvalDocument.CurrentStage != "final_release" || approvalDocument.Status != "pending")
+                return Conflict(new { success = false, error = "This document is no longer awaiting a final-quality decision." });
 
             var releaseBlockingTask = await GetOpenLinkedTaskAsync(documentId);
             if (releaseBlockingTask != null)
@@ -1046,11 +1070,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (document == null)
                 return NotFound(new { success = false, error = "Document not found" });
 
-            document.Status = "released";
-
-            approvalDocument.CurrentStage = "released";
-            approvalDocument.Status = "approved";
-            approvalDocument.UpdatedAt = DateTime.UtcNow;
+            var releasedVersion = await context.DocumentVersions.FirstOrDefaultAsync(v => v.VersionId == approvalDocument.VersionId && v.DocumentId == documentId);
+            var releaseError = ApprovalReleaseRules.Apply(approvalDocument, document, releasedVersion, userId, request.ReleaseNotes, DateTime.UtcNow);
+            if (releaseError != null) return Conflict(new { success = false, error = releaseError });
             approvalDocument.ReleaseNotes = request.ReleaseNotes;
 
             // Safety net: QaAcceptAsync/ManagerApproveAsync/ManagerSelfCorrectAsync
@@ -1062,25 +1084,17 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             // the way.
             await CompleteOpenTasksForApprovalAsync(approvalId, documentId, userId);
 
-            await context.SaveChangesAsync();
-
-            // The version's SHA-256 hash was captured at upload time; recording it here
-            // ties the permanent hash to the exact moment of release in the WORM-protected
-            // audit ledger (dms_audit_trails rejects UPDATE/DELETE at the DB level).
-            var releasedVersion = await context.DocumentVersions
-                .Where(v => v.VersionId == approvalDocument.VersionId)
-                .Select(v => new { v.DocumentId, v.Sha256Hash })
-                .FirstOrDefaultAsync();
-
             await auditService.LogAsync(userId, "QA_FINAL_RELEASE", new
             {
                 approvalId,
                 documentId,
-                sha256Hash = releasedVersion?.Sha256Hash,
+                versionId = releasedVersion!.VersionId,
+                notes = request.ReleaseNotes,
+                sha256Hash = releasedVersion.Sha256Hash,
             });
 
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released");
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released");
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released"));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released"));
 
             return Ok(new
             {
@@ -1124,6 +1138,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument.CurrentStage != "final_release" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a final-quality decision." });
 
+            if (!await HasEligibleFolderVpAsync(documentId))
+                return BadRequest(new { success = false, error = "Assign an active VP reviewer with VP Approval, Approve, Document Workflow, and folder read access in Edit Folder before routing this document." });
+
             var blockingTask = await GetOpenLinkedTaskAsync(documentId);
             if (blockingTask != null) return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask });
 
@@ -1131,13 +1148,11 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.Status = "pending";
             approvalDocument.UpdatedAt = DateTime.UtcNow;
             approvalDocument.ReleaseNotes = request.ReleaseNotes;
-            await context.SaveChangesAsync();
-
-            await auditService.LogAsync(userId, "QA_ROUTED_TO_VP_APPROVAL", new { approvalId, documentId, notes = request.ReleaseNotes });
             var title = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => d.Title).FirstOrDefaultAsync();
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval.");
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval.");
-            await notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for VP Approval", title, r => r.CanViewVpApprovalStage);
+            await auditService.LogAsync(userId, "QA_ROUTED_TO_VP_APPROVAL", new { approvalId, documentId, notes = request.ReleaseNotes });
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for VP Approval", title, r => r.CanViewVpApprovalStage, folderVpsOnly: true));
 
             return Ok(new { success = true, data = new { approvalDocument.ApprovalId, approvalDocument.DocumentId, approvalDocument.CurrentStage, approvalDocument.Status, approvalDocument.ReleaseNotes } });
         }
@@ -1160,6 +1175,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Approve permission" });
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanViewVpApprovalStage))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have access to the VP Approval stage" });
+            if (!await IsAssignedFolderVpAsync(userId, documentId))
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's assigned VP reviewers can approve this document" });
             if (approvalDocument.CurrentStage != "vp_approval" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a VP decision." });
 
@@ -1168,18 +1185,14 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             var document = await context.Documents.FirstOrDefaultAsync(d => d.DocumentId == documentId);
             if (document == null) return NotFound(new { success = false, error = "Document not found" });
 
-            document.Status = "released";
-            approvalDocument.CurrentStage = "released";
-            approvalDocument.Status = "approved";
-            approvalDocument.UpdatedAt = DateTime.UtcNow;
+            var releasedVersion = await context.DocumentVersions.FirstOrDefaultAsync(v => v.VersionId == approvalDocument.VersionId && v.DocumentId == documentId);
+            var releaseError = ApprovalReleaseRules.Apply(approvalDocument, document, releasedVersion, userId, request.ReleaseNotes, DateTime.UtcNow);
+            if (releaseError != null) return Conflict(new { success = false, error = releaseError });
             approvalDocument.VpNotes = request.ReleaseNotes;
             await CompleteOpenTasksForApprovalAsync(approvalId, documentId, userId);
-            await context.SaveChangesAsync();
-
-            var releasedVersion = await context.DocumentVersions.Where(v => v.VersionId == approvalDocument.VersionId).Select(v => new { v.Sha256Hash }).FirstOrDefaultAsync();
-            await auditService.LogAsync(userId, "VP_APPROVED_AND_RELEASED", new { approvalId, documentId, notes = request.ReleaseNotes, sha256Hash = releasedVersion?.Sha256Hash });
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released after VP approval");
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released after VP approval");
+            await auditService.LogAsync(userId, "VP_APPROVED_AND_RELEASED", new { approvalId, documentId, versionId = releasedVersion!.VersionId, notes = request.ReleaseNotes, sha256Hash = releasedVersion.Sha256Hash });
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released after VP approval"));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released after VP approval"));
             return Ok(new { success = true, data = new { approvalDocument.ApprovalId, approvalDocument.DocumentId, approvalDocument.CurrentStage, approvalDocument.Status, approvalDocument.VpNotes } });
         }
         catch (Exception ex) { return BadRequest(new { success = false, error = ex.Message }); }
@@ -1244,10 +1257,6 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             };
 
             context.Tasks.Add(task);
-            await context.SaveChangesAsync();
-
-            await NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you");
-
             await auditService.LogAsync(userId, "QA_FINAL_REJECTED", new
             {
                 approvalId,
@@ -1256,8 +1265,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 reason = request.RejectionReason,
             });
 
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected at Final Release", request.RejectionReason);
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was rejected at Final Release", request.RejectionReason);
+            await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you"));
+
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected at Final Release", request.RejectionReason));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was rejected at Final Release", request.RejectionReason));
 
             return Ok(new
             {
@@ -1298,6 +1309,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Reject permission" });
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanViewVpApprovalStage))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have access to the VP Approval stage" });
+            if (!await IsAssignedFolderVpAsync(userId, documentId))
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's assigned VP reviewers can reject this document" });
             if (approvalDocument.CurrentStage != "vp_approval" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a VP decision." });
             if (request.AssignToUserId.HasValue == request.AssignToGroupId.HasValue)
@@ -1315,11 +1328,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
             };
             context.Tasks.Add(task);
-            await context.SaveChangesAsync();
-            await NotifyTaskAssigneeAsync(task, userId, "New VP correction task assigned to you");
             await auditService.LogAsync(userId, "VP_APPROVAL_REJECTED", new { approvalId, documentId, taskId = task.TaskId, reason = request.RejectionReason });
-            await notificationService.NotifyDocumentOwnerAsync(documentId, userId, "VP requested a correction on your document", request.RejectionReason);
-            await notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "VP requested a correction on your document", request.RejectionReason);
+            await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New VP correction task assigned to you"));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "VP requested a correction on your document", request.RejectionReason));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "VP requested a correction on your document", request.RejectionReason));
             return Ok(new { success = true, data = new { approvalDocument.ApprovalId, approvalDocument.DocumentId, approvalDocument.CurrentStage, approvalDocument.Status, approvalDocument.VpNotes, taskId = task.TaskId, taskTitle = task.Title, assignedToId = task.AssignedToId, dueDate = task.DueDate } });
         }
         catch (Exception ex) { return BadRequest(new { success = false, error = ex.Message }); }

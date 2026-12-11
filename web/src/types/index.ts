@@ -22,6 +22,7 @@ export interface Folder {
   parentFolderId?: string;
   ownerId: string;
   managerIds?: string[];
+  vpIds?: string[];
   owner?: User;
   createdAt: string;
   updatedAt: string;
@@ -47,7 +48,7 @@ export interface Document {
   fileSize: number;
   versionLabel?: string | null;
   contentType: string;
-  status: 'draft' | 'pending_approval' | 'qa_review' | 'manager_review' | 'correction_in_progress' | 'qa_final_review' | 'released' | 'rejected' | 'archived';
+  status: 'draft' | 'pending_approval' | 'qa_review' | 'manager_review' | 'correction_in_progress' | 'qa_final_review' | 'vp_approval' | 'released' | 'rejected' | 'archived';
   uploadedBy: string;
   uploadedByUser?: User;
   uploadedAt: string;

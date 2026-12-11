@@ -27,6 +27,7 @@ export function DocumentGrid({
       manager_review: 'info',
       correction_in_progress: 'error',
       qa_final_review: 'info',
+      vp_approval: 'info',
       released: 'success',
       rejected: 'error',
       archived: 'default',

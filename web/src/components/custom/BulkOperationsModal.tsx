@@ -123,10 +123,12 @@ export function BulkOperationsModal({
             <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
               Selected: {selectedDocuments.length} document{selectedDocuments.length !== 1 ? 's' : ''}
             </p>
+            <p className="text-sm text-gray-600 dark:text-gray-300">Approve or request corrections for each document in Document Workflow so every required review is recorded.</p>
 
             <button
-              onClick={() => setOperation('approve')}
-              className="w-full flex items-center gap-3 p-4 border border-gray-200 dark:border-navy-700 rounded-lg hover:bg-green-50 dark:hover:bg-green-900/20 transition-colors text-left"
+              disabled
+              title="Use Document Workflow for approval decisions"
+              className="w-full flex items-center gap-3 p-4 border border-gray-200 dark:border-navy-700 rounded-lg text-left opacity-50 cursor-not-allowed"
             >
               <CheckCircle2 className="w-5 h-5 text-green-600" />
               <div>
@@ -136,8 +138,9 @@ export function BulkOperationsModal({
             </button>
 
             <button
-              onClick={() => setOperation('reject')}
-              className="w-full flex items-center gap-3 p-4 border border-gray-200 dark:border-navy-700 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors text-left"
+              disabled
+              title="Use Document Workflow for correction decisions"
+              className="w-full flex items-center gap-3 p-4 border border-gray-200 dark:border-navy-700 rounded-lg text-left opacity-50 cursor-not-allowed"
             >
               <XCircle className="w-5 h-5 text-red-600" />
               <div>

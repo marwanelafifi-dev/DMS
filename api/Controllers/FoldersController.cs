@@ -204,6 +204,7 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
                 .Where(m => m.FolderId == id)
                 .Select(m => m.UserId)
                 .ToListAsync();
+            var vpIds = await context.FolderVps.Where(v => v.FolderId == id).Select(v => v.UserId).ToListAsync();
 
             var documentCount = await context.Documents
                 .Where(d => d.FolderId == id)
@@ -226,6 +227,7 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
                     folder.CreatedAt,
                     folder.UpdatedAt,
                     ManagerIds = managerIds,
+                    VpIds = vpIds,
                     Permissions = permissions,
                     DocumentCount = documentCount
                 }
@@ -547,6 +549,7 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
                 .Where(m => m.FolderId == id)
                 .Select(m => m.UserId)
                 .ToListAsync();
+            var previousVpIds = await context.FolderVps.Where(v => v.FolderId == id).Select(v => v.UserId).ToListAsync();
             var currentUserId = GetCurrentUserId();
 
             if (req.OwnerId.HasValue && req.OwnerId.Value != folder.OwnerId)
@@ -630,6 +633,18 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
                 context.FolderPermissions.RemoveRange(removedManagerPermissions);
             }
 
+            if (req.VpIds != null)
+            {
+                var vpIds = req.VpIds.Distinct().ToList();
+                var activeCount = await context.Users.CountAsync(u => vpIds.Contains(u.UserId) && u.IsActive);
+                if (activeCount != vpIds.Count)
+                    return BadRequest(new { success = false, error = "Every selected VP must be an active user" });
+                var existing = await context.FolderVps.Where(v => v.FolderId == id).ToListAsync();
+                context.FolderVps.RemoveRange(existing.Where(v => !vpIds.Contains(v.UserId)));
+                context.FolderVps.AddRange(vpIds.Where(userId => existing.All(v => v.UserId != userId))
+                    .Select(userId => new DmsFolderVp { FolderId = id, UserId = userId }));
+            }
+
             if (previousOwnerId != folder.OwnerId)
             {
                 var previousOwnerPermission = await context.FolderPermissions
@@ -677,7 +692,8 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
                     ("Department", previousDepartment, folder.Department),
                     ("Tags", previousTags, folder.Tags),
                     ("Owner", previousOwnerName, newOwnerName),
-                    ("Managers", string.Join(", ", previousManagerIds), string.Join(", ", req.ManagerIds ?? previousManagerIds))),
+                    ("Managers", string.Join(", ", previousManagerIds), string.Join(", ", req.ManagerIds ?? previousManagerIds)),
+                    ("VP reviewers", string.Join(", ", previousVpIds), string.Join(", ", req.VpIds ?? previousVpIds))),
             });
 
             logger.LogInformation("Updated folder metadata {FolderId}", id);
@@ -694,6 +710,7 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
                     folder.Tags,
                     folder.OwnerId,
                     ManagerIds = await context.FolderManagers.Where(m => m.FolderId == id).Select(m => m.UserId).ToListAsync(),
+                    VpIds = await context.FolderVps.Where(v => v.FolderId == id).Select(v => v.UserId).ToListAsync(),
                     folder.UpdatedAt
                 }
             });
@@ -865,7 +882,8 @@ public record UpdateFolderRequest(
     string? Department = null,
     string[]? Tags = null,
     Guid? OwnerId = null,
-    List<Guid>? ManagerIds = null
+    List<Guid>? ManagerIds = null,
+    List<Guid>? VpIds = null
 );
 
 public record MoveFolderRequest(Guid DestinationFolderId);

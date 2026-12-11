@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '../../utils/api';
 import { Dashboard } from './Dashboard';
@@ -111,10 +112,12 @@ const approvals = [
 ];
 
 function renderDashboard() {
+  function CurrentLocation() { const location = useLocation(); return <output data-testid="current-location">{location.pathname}{location.search}</output>; }
   return render(
     <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <AuthContext.Provider value={authContextValue}>
         <Dashboard />
+        <CurrentLocation />
       </AuthContext.Provider>
     </MemoryRouter>,
   );
@@ -125,7 +128,7 @@ const metricValue = (label: string) => screen.getByTestId(`metric-${label}`).tex
 describe('dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockUsePageAccess.mockReturnValue({ canApprove: true });
+    mockUsePageAccess.mockReturnValue({ canApprove: true, canViewQaStage: true, canViewManagerStage: true, canViewFinalReleaseStage: true, canViewVpApprovalStage: false });
     vi.spyOn(apiClient, 'getTasks').mockResolvedValue({ success: true, data: tasks } as never);
     vi.spyOn(apiClient, 'getDocuments').mockResolvedValue({ success: true, data: documents } as never);
     vi.spyOn(apiClient, 'getQaReviewQueue').mockResolvedValue({ success: true, data: approvals } as never);
@@ -166,7 +169,8 @@ describe('dashboard', () => {
     renderDashboard();
 
     expect(await screen.findByText('Review calibration evidence')).toBeInTheDocument();
-    expect(screen.getByText('Nothing waiting on your review.')).toBeInTheDocument();
+    expect(screen.getByText(/Some approval queues could not be loaded/)).toBeInTheDocument();
+    expect(metricValue('Awaiting My Approval')).toBe('—');
   });
 
   it('hides approval work and does not request approval queues without approve permission', async () => {
@@ -177,5 +181,27 @@ describe('dashboard', () => {
     expect(screen.queryByText('Awaiting My Approval')).not.toBeInTheDocument();
     expect(screen.queryByTestId('metric-Awaiting My Approval')).not.toBeInTheDocument();
     expect(apiClient.getQaReviewQueue).not.toHaveBeenCalled();
+  });
+
+  it('shows assigned VP approvals and links to the VP queue', async () => {
+    mockUsePageAccess.mockReturnValue({ canApprove: true, canViewVpApprovalStage: true });
+    vi.spyOn(apiClient, 'getVpApprovalQueue').mockResolvedValue({ success: true, data: [{ approvalId: 'vp-approval', createdBy: TEST_USER_ID, documents: [{ documentId: 'vp-doc', fileName: 'VP procedure', ownerName: 'Owner' }] }] } as never);
+    renderDashboard();
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('VP procedure'));
+    expect(metricValue('Awaiting My Approval')).toBe('1');
+    expect(screen.getByTestId('current-location')).toHaveTextContent('/approvals?tab=vp-queue&approvalId=vp-approval&documentId=vp-doc');
+    expect(apiClient.getQaReviewQueue).not.toHaveBeenCalled();
+  });
+
+  it('counts group assignments and retrieves subsequent task pages', async () => {
+    vi.mocked(apiClient.getTasks).mockImplementation(async (params) => params?.page === 1
+      ? { success: true, data: [tasks[0]], totalPages: 2 } as never
+      : { success: true, data: [{ ...tasks[1], taskId: 'group-task', assignedTo: undefined, assignedToGroupId: 'group-1', assignedToGroupMemberIds: [TEST_USER_ID] }], totalPages: 2 } as never);
+    renderDashboard();
+    expect(await screen.findByText('Review calibration evidence')).toBeInTheDocument();
+    expect(metricValue('My Open Tasks')).toBe('2');
+    expect(metricValue('My Overdue Tasks')).toBe('1');
+    expect(apiClient.getTasks).toHaveBeenCalledWith({ page: 2, pageSize: 200 });
   });
 });

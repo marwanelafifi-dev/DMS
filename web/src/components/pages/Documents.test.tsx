@@ -3,7 +3,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { Documents, mergeRefreshedLibraryDocument } from './Documents';
-import { apiClient, DEV_USER_ID, setCurrentUserId } from '../../utils/api';
+import { apiClient, setCurrentUserId } from '../../utils/api';
 import { mockLibraryDocuments, mockLibraryFolders } from '../../fixtures/documentLibrary';
 import { doclingApi } from '../../services/doclingApi';
 import { AuthContext, type AuthContextValue } from '../../hooks/useAuth';
@@ -86,7 +86,7 @@ describe('Document Library', () => {
     });
     vi.spyOn(apiClient, 'getDropdownLists').mockResolvedValue({
       success: true,
-      data: { department: [], category: [], tag: [] },
+      data: { department: [{ label: 'Operations' }], category: [{ label: 'Process' }], tag: [] },
     });
     // Existing client-conversion tests deliberately exercise the fallback.
     // The dedicated server-preview test overrides this with a successful PDF.
@@ -109,8 +109,11 @@ describe('Document Library', () => {
     });
     vi.spyOn(apiClient, 'getUsers').mockResolvedValue({
       success: true,
-      data: [],
+      data: [{ userId: TEST_USER_ID, fullName: 'System Admin', isActive: true }],
     });
+    vi.spyOn(apiClient, 'getAuditCycles').mockResolvedValue({ success: true, data: [] });
+    vi.spyOn(apiClient, 'getLibraryShortcuts').mockResolvedValue({ success: true, data: [] } as never);
+    vi.spyOn(apiClient, 'extractDocId').mockResolvedValue({ success: true, data: { found: false } } as never);
     // These tests act as the seeded System Admin — grant every permission flag
     // so Upload/Rename/Delete/Submit-for-Approval stay enabled like they were
     // before per-permission UI gating existed, unless a test overrides this.
@@ -124,7 +127,7 @@ describe('Document Library', () => {
         deleteParentFolder: true, deleteSubfolder: true, deleteFile: true,
         submitForApproval: true, approve: true, reject: true, adminForceUnlock: true,
         copy: true, cut: true, downloadZip: true, fileCopy: true, fileCut: true,
-        viewMetadataHistory: true,
+        viewMetadataHistory: true, viewHistory: true,
         canManageBulkActions: true,
       },
     });
@@ -144,6 +147,13 @@ describe('Document Library', () => {
     // assumption that Office files fall back to text/markdown extraction.
     vi.spyOn(doclingApi, 'isAvailable').mockResolvedValue(false);
   });
+
+  const fillUploadMetadata = async (user: ReturnType<typeof userEvent.setup>, description: string) => {
+    await user.type(screen.getByLabelText(/Description/), description);
+    await user.type(screen.getByLabelText(/^Version/), 'Rev A');
+    await user.selectOptions(screen.getByLabelText(/Document Category/), 'Process');
+    await user.selectOptions(screen.getByLabelText(/^Department/), 'Operations');
+  };
 
   it('shows both mock folders', async () => {
     renderDocumentLibrary();
@@ -197,25 +207,25 @@ describe('Document Library', () => {
     const user = userEvent.setup();
     renderDocumentLibrary('/documents?mine=1');
 
-    await user.click(await screen.findByRole('button', { name: 'Folder 2', exact: true }));
+    await user.click(await screen.findByRole('button', { name: /^Folder 2$/ }));
 
     await waitFor(() => {
       const url = screen.getByTestId('library-url').textContent ?? '';
       expect(new URL(url, 'http://localhost').searchParams.get('folder')).toBe('folder-2');
       expect(new URL(url, 'http://localhost').searchParams.has('mine')).toBe(false);
     });
-    expect(screen.getByRole('button', { name: 'Folder 2', exact: true })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: /^Folder 2$/ })).toHaveAttribute('aria-current', 'page');
   });
 
   it('updates the folder URL when switching from an explicit folder link', async () => {
     const user = userEvent.setup();
     renderDocumentLibrary('/documents?folder=folder-1');
-    await screen.findByRole('button', { name: 'Folder 1', exact: true });
+    await screen.findByRole('button', { name: /^Folder 1$/ });
 
-    await user.click(screen.getByRole('button', { name: 'Folder 2', exact: true }));
+    await user.click(screen.getByRole('button', { name: /^Folder 2$/ }));
 
     await waitFor(() => expect(screen.getByTestId('library-url')).toHaveTextContent('/documents?folder=folder-2'));
-    expect(screen.getByRole('button', { name: 'Folder 2', exact: true })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: /^Folder 2$/ })).toHaveAttribute('aria-current', 'page');
   });
 
   it('keeps the folder section responsive next to the document table', async () => {
@@ -243,58 +253,15 @@ describe('Document Library', () => {
     expect(screen.getByLabelText('Select documents to upload')).toHaveAttribute('multiple');
   });
 
-  it('loads a complete sample-file pack into the upload dialog', async () => {
+  it('requires metadata before saving an uploaded document', async () => {
     const user = userEvent.setup();
-    vi.mocked(apiClient.getFolders).mockResolvedValue({
-      success: true,
-      data: [],
-    });
-    const createFolder = vi.spyOn(apiClient, 'createFolder').mockResolvedValue({
-      success: true,
-      data: {
-        folderId: 'mock-files-folder',
-        name: 'Mock Files',
-        createdAt: '2026-07-27T12:00:00.000Z',
-      },
-    });
-    const sampleFileNames = [
-      'DMS-Sample-Text.txt',
-      'DMS-Sample-Document.docx',
-      'DMS-Sample-Spreadsheet.xlsx',
-      'DMS-Sample-Presentation.pptx',
-      'DMS-Sample-Report.pdf',
-      'DMS-Sample-Image.png',
-      'DMS-Sample-Photo.jpg',
-    ];
-    const fetchSample = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = String(input);
-      const fileName = decodeURIComponent(url.split('/').pop() ?? '');
-      return new Response(`sample:${fileName}`, {
-        status: 200,
-        headers: { 'Content-Type': 'application/octet-stream' },
-      });
-    });
+    const createDocument = vi.spyOn(apiClient, 'createDocument');
     renderDocumentLibrary();
-
-    await user.click(await screen.findByRole('button', { name: 'Load sample files' }));
-
-    expect(await screen.findByRole('button', { name: 'Upload 7 files' })).toBeInTheDocument();
-    expect(createFolder).toHaveBeenCalledWith({
-      name: 'Mock Files',
-      description: 'Local multi-format documents for upload, preview, OCR, and workflow testing',
-      classification: 'standard',
-      ownerId: DEV_USER_ID,
-      reuseExisting: true,
-    });
-    expect(screen.getByText(/Uploading to Mock Files/)).toBeInTheDocument();
-    sampleFileNames.forEach((fileName) => {
-      expect(screen.getByText(fileName)).toBeInTheDocument();
-    });
-    expect(fetchSample).toHaveBeenCalledTimes(sampleFileNames.length);
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('button', { name: 'Mock Files' })).toHaveAttribute('aria-current', 'page');
+    await user.upload(await screen.findByLabelText('Select documents to upload'), new File(['content'], 'Test.txt', { type: 'text/plain' }));
+    await user.click(screen.getByRole('button', { name: 'Save as Draft' }));
+    expect(await screen.findByText('Description is required.')).toBeInTheDocument();
+    expect(createDocument).not.toHaveBeenCalled();
   });
-
   it('shows the requested searchable metadata columns without Size', async () => {
     renderDocumentLibrary();
     await screen.findByText('Production Shift Handover.txt');
@@ -302,12 +269,12 @@ describe('Document Library', () => {
     const headers = screen.getAllByRole('columnheader').map((header) => header.textContent?.trim());
     expect(headers).toEqual([
       '',
+      'Doc ID',
       'File name',
-      'Type',
       'Folder',
       'Department',
+      'Category',
       'Owner',
-      'Creation date',
       'Modified date',
       'Tags',
       'Status',
@@ -487,21 +454,18 @@ describe('Document Library', () => {
       new File(['second'], 'Training Pack.pdf', { type: 'application/pdf' }),
     ];
     await user.upload(screen.getByLabelText('Select documents to upload'), files);
-    await user.type(screen.getByLabelText(/Description/), 'Test upload batch');
-    await user.click(screen.getByRole('button', { name: 'Upload 2 files' }));
+    await fillUploadMetadata(user, 'Test upload batch');
+    await user.click(screen.getByRole('button', { name: 'Save as Draft' }));
 
     expect(await screen.findByText('Incoming Audit.pdf')).toBeInTheDocument();
     expect(screen.getByText('Training Pack.pdf')).toBeInTheDocument();
     expect(upload).toHaveBeenCalledTimes(2);
-    expect(upload).toHaveBeenNthCalledWith(1, 'uploaded-one', files[0]);
-    expect(upload).toHaveBeenNthCalledWith(2, 'uploaded-two', files[1]);
-    expect(doclingApi.uploadDocument).toHaveBeenCalledTimes(2);
-    expect(doclingApi.uploadDocument).toHaveBeenNthCalledWith(1, files[0], 'uploaded-one');
-    expect(doclingApi.uploadDocument).toHaveBeenNthCalledWith(2, files[1], 'uploaded-two');
+    expect(upload).toHaveBeenNthCalledWith(1, 'uploaded-one', files[0], 'Rev A', undefined, undefined);
+    expect(upload).toHaveBeenNthCalledWith(2, 'uploaded-two', files[1], 'Rev A', undefined, undefined);
+    expect(doclingApi.convertDocument).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole('button', { name: 'Preview Incoming Audit.pdf' }));
-    expect(screen.getByRole('heading', { name: 'Parsed Incoming Audit.pdf' })).toBeInTheDocument();
-    expect(screen.getByText('Locally extracted document content.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Incoming Audit.pdf' })).toBeInTheDocument();
   });
 
   it('shows an uploaded image itself instead of Docling placeholder Markdown', async () => {
@@ -523,8 +487,8 @@ describe('Document Library', () => {
     const image = new File(['image-bytes'], 'Si-Ware Logo.jpg', { type: 'image/jpeg' });
 
     await user.upload(screen.getByLabelText('Select documents to upload'), image);
-    await user.type(screen.getByLabelText(/Description/), 'Logo image upload');
-    await user.click(screen.getByRole('button', { name: 'Upload 1 file' }));
+    await fillUploadMetadata(user, 'Logo image upload');
+    await user.click(screen.getByRole('button', { name: 'Save as Draft' }));
     await user.click(await screen.findByRole('button', { name: 'Preview Si-Ware Logo.jpg' }));
 
     expect(screen.getByRole('img', { name: 'Si-Ware Logo.jpg' })).toBeInTheDocument();
@@ -542,7 +506,7 @@ describe('Document Library', () => {
       data: { versionId: 'processing-version' },
     });
     let finishParsing!: (document: { id: number; filename: string; content: string }) => void;
-    vi.mocked(doclingApi.uploadDocument).mockImplementation(
+    vi.mocked(doclingApi.convertDocument).mockImplementation(
       () => new Promise((resolve) => {
         finishParsing = resolve;
       }),
@@ -551,12 +515,12 @@ describe('Document Library', () => {
     const file = new File(['pending'], 'cpu-conversion.pdf', { type: 'application/pdf' });
 
     await user.upload(screen.getByLabelText('Select documents to upload'), file);
-    await user.type(screen.getByLabelText(/Description/), 'Pending conversion test');
-    await user.click(screen.getByRole('button', { name: 'Upload 1 file' }));
+    await fillUploadMetadata(user, 'Pending conversion test');
+    await user.click(screen.getByRole('button', { name: 'Save as Draft' }));
 
     const status = await screen.findByRole('status', { name: 'Converting document with Docling' });
     expect(status).toHaveTextContent('Converting cpu-conversion.pdf locally with Docling');
-    expect(screen.getByRole('button', { name: 'Converting...' })).toBeDisabled();
+    expect(screen.getAllByRole('button', { name: 'Converting...' }).every((button) => button.hasAttribute('disabled'))).toBe(true);
 
     await act(async () => {
       finishParsing({
@@ -607,15 +571,15 @@ describe('Document Library', () => {
       await screen.findByLabelText('Select documents to upload'),
       new File(['persistent upload'], persistedDocument.fileName, { type: persistedDocument.contentType }),
     );
-    await user.type(screen.getByLabelText(/Description/), 'Persistent upload test');
-    await user.click(screen.getByRole('button', { name: 'Upload 1 file' }));
+    await fillUploadMetadata(user, 'Persistent upload test');
+    await user.click(screen.getByRole('button', { name: 'Save as Draft' }));
     expect(await screen.findByText(persistedDocument.fileName)).toBeInTheDocument();
 
     firstRender.unmount();
     renderDocumentLibrary();
 
     expect(await screen.findByText(persistedDocument.fileName)).toBeInTheDocument();
-    expect(apiClient.getDocuments).toHaveBeenCalledTimes(2);
+    expect(apiClient.getDocuments).toHaveBeenCalledTimes(3);
 
     await user.click(screen.getByRole('button', { name: `Preview ${persistedDocument.fileName}` }));
 
@@ -626,7 +590,7 @@ describe('Document Library', () => {
       persistedDocument.currentVersionId,
       expect.any(AbortSignal),
     );
-    expect(doclingApi.uploadDocument).toHaveBeenCalledOnce();
+    expect(doclingApi.convertDocument).toHaveBeenCalledOnce();
   });
 
   it('restores a persisted Office preview through Docling', async () => {
@@ -880,6 +844,7 @@ describe('Document Library', () => {
     await user.click(screen.getByRole('option', { name: /Folder 2/i }));
     await user.click(screen.getByRole('button', { name: 'Copy items' }));
 
+    await user.click(screen.getByRole('button', { name: 'Expand all folders' }));
     expect(await screen.findByRole('button', { name: 'Folder 1 Copy' })).toBeInTheDocument();
   });
 
@@ -889,7 +854,8 @@ describe('Document Library', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Select Production Shift Handover.txt' }));
     await user.click(screen.getByRole('button', { name: 'Actions for selected items' }));
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
-    expect(screen.getByText(/permanently removes 1 selected item/i)).toBeInTheDocument();
+    expect(screen.getByText(/Type/)).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('DELETE'), 'DELETE');
     await user.click(screen.getByRole('button', { name: 'Delete items' }));
 
     expect(screen.queryByText('Production Shift Handover.txt')).not.toBeInTheDocument();
@@ -959,12 +925,14 @@ describe('Document Library', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Actions for Folder 1' }));
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    await user.type(screen.getByPlaceholderText('DELETE'), 'DELETE');
     await user.click(screen.getByRole('button', { name: 'Delete items' }));
     await user.click(await screen.findByRole('button', { name: 'Actions for Folder 2' }));
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    await user.type(screen.getByPlaceholderText('DELETE'), 'DELETE');
     await user.click(screen.getByRole('button', { name: 'Delete items' }));
 
-    expect(screen.getByText('No folders available')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('No folders yet')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'Upload files' })).toBeDisabled();
   });
 
@@ -1090,7 +1058,7 @@ describe('Document Library', () => {
     expect(screen.queryByRole('heading', { name: 'Legacy Metadata History' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Production Shift Handover.txt' })).toBeInTheDocument();
 
-    await user.click(nativeHistory);
+    await user.click(screen.getByRole('button', { name: 'View version history of Production Shift Handover.txt' }));
     expect(await screen.findByRole('heading', { name: 'Version History' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Legacy Metadata History' })).not.toBeInTheDocument();
   });

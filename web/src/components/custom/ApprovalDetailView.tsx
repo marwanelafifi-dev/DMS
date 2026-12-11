@@ -398,10 +398,12 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                 </div>
               )}
 
-              {(item.qaNotes || item.managerNotes) && (
+              {(item.qaNotes || item.managerNotes || item.releaseNotes || item.vpNotes) && (
                 <div className="space-y-1 rounded border border-gray-200 bg-gray-50 p-3 text-sm dark:border-slate-700 dark:bg-slate-800/50">
                   {item.qaNotes && <p><span className="font-medium text-navy-900 dark:text-white">QA notes:</span> {item.qaNotes}</p>}
                   {item.managerNotes && <p><span className="font-medium text-navy-900 dark:text-white">Manager notes:</span> {item.managerNotes}</p>}
+                  {item.releaseNotes && <p><span className="font-medium text-navy-900 dark:text-white">Final Quality notes:</span> {item.releaseNotes}</p>}
+                  {item.vpNotes && <p><span className="font-medium text-navy-900 dark:text-white">VP notes:</span> {item.vpNotes}</p>}
                 </div>
               )}
 

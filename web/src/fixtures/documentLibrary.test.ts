@@ -3,9 +3,15 @@ import {
   mockLibraryDocuments,
   mockLibraryFolders,
   requiredLibraryExtensions,
+  resolveLibraryStatus,
 } from './documentLibrary';
 
 describe('document library mock data', () => {
+  it('shows the VP approval stage and preserves correction status', () => {
+    const document = { ...mockLibraryDocuments[0], status: 'pending_approval' as const, approvalStage: 'vp_approval' as const };
+    expect(resolveLibraryStatus(document)).toBe('vp_approval');
+    expect(resolveLibraryStatus({ ...document, approvalStatus: 'correction_requested' })).toBe('correction_in_progress');
+  });
   it('contains Folder 1 and Folder 2', () => {
     expect(mockLibraryFolders.map((folder) => folder.name)).toEqual(['Folder 1', 'Folder 2']);
   });

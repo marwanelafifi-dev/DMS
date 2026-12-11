@@ -315,6 +315,7 @@ export function resolveLibraryStatus(source: Document): Document['status'] {
     case 'qa_review': return 'qa_review';
     case 'manager_review': return 'manager_review';
     case 'final_release': return 'qa_final_review';
+    case 'vp_approval': return 'vp_approval';
     case 'released': return 'released';
     case 'rejected': return 'rejected';
     default: return source.status;

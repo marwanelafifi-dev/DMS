@@ -32,6 +32,9 @@ export function EditFolderModal({
   const [canChangeOwner, setCanChangeOwner] = useState(false);
   const [managerIds, setManagerIds] = useState<string[]>([]);
   const [managerSearch, setManagerSearch] = useState('');
+  const [vpIds, setVpIds] = useState<string[]>([]);
+  const [vpSearch, setVpSearch] = useState('');
+  const [folderLoaded, setFolderLoaded] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -61,8 +64,11 @@ export function EditFolderModal({
         setUsers(usersRes.data || []);
         setDepartmentOptions((departmentRes.data || []).map((i: { label: string }) => i.label));
         setManagerIds(folderRes.data?.managerIds || []);
+        setVpIds(folderRes.data?.vpIds || []);
+        setFolderLoaded(true);
         setCanChangeOwner(permissionsRes.data?.canChangeFolderOwner === true);
       } catch {
+        setError('Could not load folder settings. Close this window and try again.');
         // Non-fatal — Department/Owner dropdowns just stay empty; Description/
         // Tags don't depend on either fetch.
       } finally {
@@ -82,6 +88,7 @@ export function EditFolderModal({
         tags,
         ownerId: canChangeOwner ? ownerId || undefined : undefined,
         managerIds,
+        vpIds,
       });
       if (!res.success) throw new Error(res.error);
       onSaved();
@@ -180,10 +187,27 @@ export function EditFolderModal({
               <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">Select one or more users with the Manager or Full Access role. The folder owner can also be selected as a manager.</p>
             </div>
           </Field>
+          <Field label="VP reviewer(s)">
+            <div className="rounded border border-gray-300 p-2 dark:border-slate-600">
+              <p className="mb-2 text-xs text-gray-600 dark:text-slate-300">Assigned reviewers receive documents routed to VP Approval for this folder. They also need VP Approval and Approve permissions and folder read access.</p>
+              <input value={vpSearch} onChange={(e) => setVpSearch(e.target.value)} className={inputClass} placeholder="Search users..." aria-label="Search VP reviewers" />
+              <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                {users.filter((u) => (u.isActive !== false || vpIds.includes(u.userId)) && u.fullName.toLowerCase().includes(vpSearch.trim().toLowerCase()))
+                  .sort((a, b) => Number(vpIds.includes(b.userId)) - Number(vpIds.includes(a.userId)) || a.fullName.localeCompare(b.fullName))
+                  .map((u) => (
+                    <label key={u.userId} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-white/5">
+                      <input type="checkbox" checked={vpIds.includes(u.userId)} onChange={(e) => setVpIds((current) => e.target.checked ? [...current, u.userId] : current.filter((id) => id !== u.userId))} />
+                      {u.fullName}{u.role ? ` (${u.role})` : ''}{u.isActive === false ? ' — inactive' : ''}
+                    </label>
+                  ))}
+              </div>
+              <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">{vpIds.length} selected. Assignments apply to this folder only.</p>
+            </div>
+          </Field>
         </div>
 
         <div className="flex gap-3 border-t border-gray-200 px-6 py-4 dark:border-slate-700">
-          <Button onClick={handleSave} disabled={isSaving} className="flex-1">{isSaving ? 'Saving…' : 'Save Changes'}</Button>
+          <Button onClick={handleSave} disabled={isSaving || isLoading || !folderLoaded} className="flex-1">{isSaving ? 'Saving…' : 'Save Changes'}</Button>
           <Button onClick={onClose} disabled={isSaving} variant="secondary" className="flex-1">Cancel</Button>
         </div>
       </div>

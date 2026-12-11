@@ -1,5 +1,15 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — VP approval, release controls, Dashboard and Recycle Bin
+
+- Final Quality can release a document directly or route it to VP Approval. VP reviewers are assigned per folder and need the VP-stage, Approve, Document Workflow and folder-read permissions. VP approval releases the document; see `docs/UBUNTU_DEPLOYMENT.md` for setup and deployment.
+- Legacy approval and rejection paths were disabled so they cannot bypass the controlled workflow. Release updates the document and its current version, and workflow decisions and their audit records are saved together. Migration `144_fix_released_current_version_status.sql` repairs only unambiguous current versions with a matching approved workflow; it does not invent approval history.
+- Existing databases need the unapplied migrations `142_vp_approval_stage.sql`, `143_folder_vp_assignments.sql` and `144_fix_released_current_version_status.sql`, in that order, before rebuilding the API and web. Migration 142 re-grants VP-stage visibility to Full Access if rerun. The user will handle the Ubuntu deployment.
+- The Dashboard loads all task and permitted approval-queue pages, includes group-assigned tasks and the folder-scoped VP queue, and reports unavailable counts when requests fail. The document library and search show the VP Approval stage.
+- The Recycle Bin purge now handles evidence version-cycle assignments, protects referenced or immutable records, preserves shared stored objects and logs cleanup failures. Its behavior has **not** been tested against PostgreSQL or the affected production records; the original screenshot does not establish the database error. Use the staging checklist in the Ubuntu runbook before relying on the fix.
+- Verification: `npm.cmd run test --prefix web -- --silent` passed 140 tests in 27 files, `npm.cmd run type-check --prefix web` passed, and `npm.cmd run build --prefix web` passed. API tests previously passed 23 tests. The web test setup includes a storage fallback for recent Node versions and limits workers to reduce contention.
+- Docker Desktop was started locally for a planned isolated PostgreSQL test and automatically restarted existing local containers; no test database or container was created and no database changes were made. The user does not want further local Docker testing and will make changes on Ubuntu.
+
 ## 2026-11-29 — Follow-up: folder address-bar synchronization and live evidence conversion
 
 - File-sharing follow-up: opening a file now sets its containing `folder` and `preview` UUID together. API-loaded file deep links also select the actual document folder. A **Copy file link** button in the preview toolbar copies `/documents?preview=<document-id>` without local filters or workflow return routes; clipboard failures are reported. Normal document access checks remain in effect. Closing the preview restores the folder URL. Six focused library tests passed covering folder restoration/navigation, file URL targeting, clipboard output, and closing the preview. This is a web-only change.

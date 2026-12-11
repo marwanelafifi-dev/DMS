@@ -37,6 +37,7 @@ describe('UploadNewVersionModal workflow choice', () => {
       success: true,
       data: [{ userId: ownerId, fullName: 'Belal Magdy', isActive: true }],
     });
+    vi.spyOn(apiClient, 'getAuditCycles').mockResolvedValue({ success: true, data: [] });
     vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({
       success: true,
       data: { canChangeDocumentOwner: true, submitForApproval: true },
@@ -85,7 +86,7 @@ describe('UploadNewVersionModal workflow choice', () => {
     await user.type(await screen.findByPlaceholderText('e.g. v2.0, Rev B'), 'Rev B');
     await user.click(screen.getByRole('button', { name: 'Save as Draft' }));
 
-    await waitFor(() => expect(apiClient.uploadDocument).toHaveBeenCalledWith(documentId, file, 'Rev B', ownerId));
+    await waitFor(() => expect(apiClient.uploadDocument).toHaveBeenCalledWith(documentId, file, 'Rev B', ownerId, undefined));
     await waitFor(() => expect(apiClient.extractDocId).toHaveBeenCalledWith(documentId, 'DOC.NO: SWS-25120002', true));
     expect(doclingApi.convertDocument).toHaveBeenCalledWith(file); // invalid test fixture uses the compatibility fallback
     expect(apiClient.submitDocumentsForApproval).not.toHaveBeenCalled();

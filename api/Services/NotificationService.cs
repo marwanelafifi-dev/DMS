@@ -357,7 +357,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
     // is enforced centrally inside NotifyAsync, so a role-qualifying reviewer
     // with no actual access to this specific document is still silently
     // skipped without this method needing to check it itself.
-    public async Task NotifyStageReviewersAsync(Guid actorUserId, Guid documentId, string title, string? body, Func<DmsPageAccessRole, bool> stageFlagSelector, bool folderManagersOnly = false)
+    public async Task NotifyStageReviewersAsync(Guid actorUserId, Guid documentId, string title, string? body, Func<DmsPageAccessRole, bool> stageFlagSelector, bool folderManagersOnly = false, bool folderVpsOnly = false)
     {
         var roles = await context.PageAccessRoles.AsNoTracking().ToListAsync();
         var reviewerRoleNames = roles.Where(stageFlagSelector).Select(r => r.Role).ToList();
@@ -381,6 +381,14 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 .Select(m => m.UserId)
                 .ToListAsync();
             assignedIds.Add(folder.OwnerId);
+            reviewerIds = reviewerIds.Where(assignedIds.Contains).ToList();
+        }
+
+        if (folderVpsOnly)
+        {
+            var folderId = await context.Documents.AsNoTracking().Where(d => d.DocumentId == documentId).Select(d => (Guid?)d.FolderId).FirstOrDefaultAsync();
+            if (!folderId.HasValue) return;
+            var assignedIds = await context.FolderVps.AsNoTracking().Where(v => v.FolderId == folderId.Value).Select(v => v.UserId).ToListAsync();
             reviewerIds = reviewerIds.Where(assignedIds.Contains).ToList();
         }
 

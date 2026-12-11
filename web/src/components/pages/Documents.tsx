@@ -92,7 +92,7 @@ function hasDocumentVersionChanged(
 // "pending_approval" the API returns — so "still pending review" means any of
 // these four in-pipeline stages, not a literal status === 'pending_approval'
 // check (which would never match anything post-resolution).
-const PENDING_STAGE_STATUSES = new Set(['qa_review', 'manager_review', 'correction_in_progress', 'qa_final_review']);
+const PENDING_STAGE_STATUSES = new Set(['qa_review', 'manager_review', 'correction_in_progress', 'qa_final_review', 'vp_approval']);
 const TEXT_PREVIEW_EXTENSIONS = new Set(['txt', 'md', 'markdown', 'json', 'xml', 'log']);
 const IMAGE_PREVIEW_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const WORD_PDF_PREVIEW_EXTENSIONS = new Set(['doc', 'docx', 'docm']);
@@ -2230,6 +2230,7 @@ export function Documents() {
                 <option value="manager_review">Manager Review</option>
                 <option value="correction_in_progress">Correction Needed</option>
                 <option value="qa_final_review">Final Review</option>
+                <option value="vp_approval">VP Approval</option>
                 <option value="released">Released</option>
               </select>
               <TagFilterMenu availableTags={availableTags} selectedTags={tagFilters} onChange={setTagFilters} />

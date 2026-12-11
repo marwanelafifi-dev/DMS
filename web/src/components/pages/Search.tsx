@@ -326,6 +326,7 @@ export function Search() {
                   <option value="manager_review">Manager Review</option>
                   <option value="correction_in_progress">Correction Needed</option>
                   <option value="qa_final_review">Final Review</option>
+                  <option value="vp_approval">VP Approval</option>
                   <option value="released">Released</option>
                 </select>
               </label>

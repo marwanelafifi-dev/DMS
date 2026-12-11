@@ -74,7 +74,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         const doc = docRes.data;
         setDescription(doc.description || '');
         setCategory(doc.category || '');
-        const isEvidenceDocument = String(doc.category || '').toLowerCase() === 'evidence';
+        const isEvidenceDocument = doc.isOperationalEvidence ?? (String(doc.category || '').toLowerCase() === 'evidence');
         setIsEvidence(isEvidenceDocument);
         if (isEvidenceDocument) {
           const matchingCycles = (cycleRes.data || []).filter((cycle: any) => cycle.standard === doc.evidenceStandard && cycle.status !== 'completed');

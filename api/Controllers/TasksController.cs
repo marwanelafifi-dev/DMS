@@ -1055,8 +1055,6 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             task.CompletedAt = DateTime.UtcNow;
             task.UpdatedAt = DateTime.UtcNow;
 
-            await context.SaveChangesAsync();
-
             await auditService.LogAsync(userId, "TASK_CORRECTION_RESUBMITTED", new
             {
                 TaskId = id,
@@ -1072,36 +1070,44 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
                 _ => "Quality",
             };
 
-            if (task.ManagerId.HasValue)
+            try
             {
-                await notificationService.NotifyAsync(
+                if (task.ManagerId.HasValue)
+                {
+                    await notificationService.NotifyAsync(
                     task.ManagerId.Value,
                     userId,
                     $"Correction resubmitted — back in the {reviewerLabel} queue",
                     task.Title,
                     documentId: task.DocumentId,
                     taskId: task.TaskId);
-            }
+                }
 
             // Everyone who can act on this document's current stage — not just
             // the manager who assigned the correction — so the reviewer who's
             // actually blocked on this document finds out it's ready again,
             // instead of only discovering it by happening to reopen the queue.
-            var resubmittedDocTitle = document?.Title;
-            Func<DmsPageAccessRole, bool> resubmitStageSelector = approvalDocument.CurrentStage switch
+                var resubmittedDocTitle = document?.Title;
+                Func<DmsPageAccessRole, bool> resubmitStageSelector = approvalDocument.CurrentStage switch
+                {
+                    "manager_review" => r => r.CanViewManagerStage,
+                    "vp_approval" => r => r.CanViewVpApprovalStage,
+                    "final_release" => r => r.CanViewFinalReleaseStage,
+                    _ => r => r.CanViewQaStage,
+                };
+                await notificationService.NotifyStageReviewersAsync(
+                    userId,
+                    task.DocumentId!.Value,
+                    $"A corrected document is back in the {reviewerLabel} queue",
+                    resubmittedDocTitle,
+                    resubmitStageSelector,
+                    folderManagersOnly: approvalDocument.CurrentStage == "manager_review",
+                    folderVpsOnly: approvalDocument.CurrentStage == "vp_approval");
+            }
+            catch (Exception ex)
             {
-                "manager_review" => r => r.CanViewManagerStage,
-                "vp_approval" => r => r.CanViewVpApprovalStage,
-                "final_release" => r => r.CanViewFinalReleaseStage,
-                _ => r => r.CanViewQaStage,
-            };
-            await notificationService.NotifyStageReviewersAsync(
-                userId,
-                task.DocumentId!.Value,
-                $"A corrected document is back in the {reviewerLabel} queue",
-                resubmittedDocTitle,
-                resubmitStageSelector,
-                folderManagersOnly: approvalDocument.CurrentStage == "manager_review");
+                logger.LogWarning(ex, "Correction task {TaskId} was resubmitted but notification failed", id);
+            }
 
             return Ok(new
             {

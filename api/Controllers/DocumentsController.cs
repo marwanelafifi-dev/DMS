@@ -266,6 +266,8 @@ public class DocumentsController(
             if (document == null)
                 return NotFound(new { success = false, error = "Document not found" });
 
+            var isOperationalEvidence = string.Equals(document.Category, "Evidence", StringComparison.OrdinalIgnoreCase)
+                && await context.Folders.AnyAsync(f => f.FolderId == document.FolderId && f.Name.ToLower() == "evidences");
             var versions = await context.DocumentVersions
                 .Where(v => v.DocumentId == id)
                 .Select(v => new
@@ -369,6 +371,7 @@ public class DocumentsController(
                     document.Tags,
                     document.Department,
                     document.Category,
+                    IsOperationalEvidence = isOperationalEvidence,
                     EvidenceStandard = evidenceStandard,
                     EvidenceCycleAssignments = evidenceCycleAssignments,
                     document.OriginalDocumentId,
@@ -1311,11 +1314,20 @@ public class DocumentsController(
 
             if (document == null)
                 return NotFound(new { success = false, error = "Document not found" });
-            var isEvidenceDocument = string.Equals(document.Category, "Evidence", StringComparison.OrdinalIgnoreCase);
+            // Category is editable metadata. A category alone must not turn a
+            // controlled document into auto-released operational evidence.
+            var isEvidenceDocument = string.Equals(document.Category, "Evidence", StringComparison.OrdinalIgnoreCase)
+                && await context.Folders.AnyAsync(f => f.FolderId == document.FolderId && f.Name.ToLower() == "evidences");
             if (!isEvidenceDocument && string.IsNullOrWhiteSpace(versionLabel))
                 return BadRequest(new { success = false, error = "Version label is required" });
             if (isEvidenceDocument && auditCycleId.HasValue && !await IsOpenMatchingEvidenceCycleAsync(document.FolderId, auditCycleId.Value))
                 return BadRequest(new { success = false, error = "Select an open audit cycle that matches this Evidence folder" });
+
+            var activeApprovalDocument = await context.ApprovalDocuments
+                .Where(ad => ad.DocumentId == id && (ad.Status == "pending" || ad.Status == "correction_requested"))
+                .OrderByDescending(ad => ad.UpdatedAt).FirstOrDefaultAsync();
+            if (activeApprovalDocument?.Status == "pending")
+                return Conflict(new { success = false, error = "This document is awaiting review. Request a correction before uploading a new version." });
 
             var previousOwnerId = document.OwnerId;
 
@@ -1418,30 +1430,14 @@ public class DocumentsController(
                 document.OwnerId = ownerId.Value;
             document.UpdatedAt = DateTime.UtcNow;
 
-            // Real bug found live: dms_approval_documents.version_id is a
-            // point-in-time snapshot of whichever version was in review when
-            // the approval batch/stage started — the task-resubmit and
-            // Manager-self-correct paths already knew to re-point it at the
-            // freshly-uploaded version, but this generic "just attach a new
-            // version" endpoint never did. Any document re-uploaded through
-            // this path (Document Library's own Upload New Version, not via
-            // a task correction) while an approval was still in progress
-            // drifted CurrentVersionId away from the
-            // version the approval row actually points at — the Document
-            // Library's stage lookup, keyed by CurrentVersionId, then finds
-            // no match at all and silently falls back to a stale/default
-            // "QA Review" label even though the real stage had already
-            // advanced further. Re-point it here too, leaving the stage/
-            // status/notes exactly as they were — this endpoint isn't a
-            // review decision, just a newer file for whatever's already
-            // in flight.
-            var activeApprovalDocument = await context.ApprovalDocuments
-                .Where(ad => ad.DocumentId == id
-                    && (ad.Status == "pending" || ad.Status == "correction_requested"))
-                .OrderByDescending(ad => ad.UpdatedAt)
-                .FirstOrDefaultAsync();
+            // Only a correction-requested workflow can accept a new version.
+            // Point that workflow at the correction while retaining its stage;
+            // the correction task must be resubmitted before review can resume.
             if (activeApprovalDocument != null)
+            {
                 activeApprovalDocument.VersionId = version.VersionId;
+                activeApprovalDocument.UpdatedAt = DateTime.UtcNow;
+            }
 
             // A new upload after release is a new controlled revision. Keep the
             // historic version Released, but make the new current revision a
@@ -1641,6 +1637,12 @@ public class DocumentsController(
             if (document == null)
                 return NotFound(new { success = false, error = "Document not found" });
 
+            var activeApprovalDocumentForRevert = await context.ApprovalDocuments
+                .Where(ad => ad.DocumentId == id && (ad.Status == "pending" || ad.Status == "correction_requested"))
+                .OrderByDescending(ad => ad.UpdatedAt).FirstOrDefaultAsync();
+            if (activeApprovalDocumentForRevert?.Status == "pending")
+                return Conflict(new { success = false, error = "This document is awaiting review. Request a correction before reverting to another version." });
+
             var targetVersion = await context.DocumentVersions.FirstOrDefaultAsync(v => v.VersionId == versionId && v.DocumentId == id);
             if (targetVersion == null)
                 return NotFound(new { success = false, error = "Version not found" });
@@ -1701,13 +1703,11 @@ public class DocumentsController(
             // Same re-pointing as UploadVersion above — only the one live
             // approval may follow a revert. Rejected/approved/superseded
             // historical workflows remain attached to their original version.
-            var activeApprovalDocumentForRevert = await context.ApprovalDocuments
-                .Where(ad => ad.DocumentId == id
-                    && (ad.Status == "pending" || ad.Status == "correction_requested"))
-                .OrderByDescending(ad => ad.UpdatedAt)
-                .FirstOrDefaultAsync();
             if (activeApprovalDocumentForRevert != null)
+            {
                 activeApprovalDocumentForRevert.VersionId = revertedVersion.VersionId;
+                activeApprovalDocumentForRevert.UpdatedAt = DateTime.UtcNow;
+            }
 
             await context.SaveChangesAsync();
             backgroundJobs.Enqueue<OcrIndexService>(service => service.ReindexJobAsync(id));
@@ -1986,6 +1986,8 @@ public class DocumentsController(
             var hasFullAccess = pageAccessRole?.BypassFolderPermissions == true;
             if (req.OwnerId.HasValue && req.OwnerId.Value != document.OwnerId && !isDocumentOwner && !hasFullAccess)
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only the current file owner or a Full Access user can change the document owner" });
+            if (!string.IsNullOrWhiteSpace(req.Status) && !string.Equals(req.Status.Trim(), document.Status, StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { success = false, error = "Document status is controlled by Document Workflow and cannot be changed through metadata editing." });
 
             var previousTitle = document.Title;
             var previousStatus = document.Status;
@@ -1998,9 +2000,6 @@ public class DocumentsController(
 
             if (!string.IsNullOrWhiteSpace(req.Title))
                 document.Title = req.Title.Trim();
-
-            if (!string.IsNullOrWhiteSpace(req.Status))
-                document.Status = req.Status;
 
             if (req.Description != null)
                 document.Description = string.IsNullOrWhiteSpace(req.Description) ? null : req.Description.Trim();
@@ -2227,6 +2226,9 @@ public class DocumentsController(
 
             if (document.FolderId == req.DestinationFolderId)
                 return BadRequest(new { success = false, error = "The document is already in this folder" });
+
+            if (await context.ApprovalDocuments.AnyAsync(ad => ad.DocumentId == id && (ad.Status == "pending" || ad.Status == "correction_requested")))
+                return Conflict(new { success = false, error = "Complete the document workflow before moving this document to another folder." });
 
             var destinationExists = await context.Folders.AnyAsync(f => f.FolderId == req.DestinationFolderId);
             if (!destinationExists)
@@ -2646,6 +2648,11 @@ public class DocumentsController(
 
         foreach (var documentId in req.DocumentIds.Distinct())
         {
+            if (await context.ApprovalDocuments.AnyAsync(ad => ad.DocumentId == documentId && ad.CurrentStage == "vp_approval" && (ad.Status == "pending" || ad.Status == "correction_requested")))
+            {
+                failed.Add(new { documentId, error = "This document requires its assigned VP reviewer's decision in Document Workflow." });
+                continue;
+            }
             var document = await context.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.DocumentId == documentId);
             if (document?.CurrentVersionId == null)
             {

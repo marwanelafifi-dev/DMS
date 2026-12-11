@@ -2,6 +2,7 @@ using DMS.Api.Data;
 using DMS.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace DMS.Api.Controllers;
 
@@ -97,12 +98,51 @@ public class RecycleBinController(
         if (foldersToDelete.Count == 0 && documentsToDelete.Count == 0) return NotFound(new { success = false, error = "No deleted items were found" });
 
         var documentIds = documentsToDelete.Select(d => d.DocumentId).ToHashSet();
-        var versions = await context.DocumentVersions.Where(v => documentIds.Contains(v.DocumentId)).ToListAsync();
+        // Include previously deleted versions: the document cascade also removes
+        // those rows, and their stored objects must not be left behind.
+        var versions = await context.DocumentVersions.IgnoreQueryFilters().Where(v => documentIds.Contains(v.DocumentId)).ToListAsync();
+        var versionIds = versions.Select(v => v.VersionId).ToHashSet();
         var storageKeys = versions.Where(v => !string.IsNullOrWhiteSpace(v.S3ObjectKey)).Select(v => v.S3ObjectKey).Distinct().ToList();
-        await using (var transaction = await context.Database.BeginTransactionAsync())
+        var protectedVersionIds = (await context.OcrIndexes.AsNoTracking().Where(o => versionIds.Contains(o.VersionId)).Select(o => o.VersionId).ToListAsync())
+            .Concat(await context.Esignatures.AsNoTracking().Where(e => versionIds.Contains(e.VersionId)).Select(e => e.VersionId).ToListAsync()).ToHashSet();
+        if (protectedVersionIds.Count > 0)
         {
+            var protectedDocumentIds = versions.Where(v => protectedVersionIds.Contains(v.VersionId)).Select(v => v.DocumentId).ToHashSet();
+            var names = string.Join(", ", documentsToDelete.Where(d => protectedDocumentIds.Contains(d.DocumentId)).Select(d => d.Title).Distinct().Take(3));
+            return Conflict(new { success = false, error = $"Protected OCR or electronic signature records prevent deletion of: {names}. No items were deleted; review these files with an administrator." });
+        }
+        // A surviving evidence record may depend on one of these documents or
+        // versions. Keep that relationship intact and explain why the purge
+        // cannot proceed instead of silently deleting another record's history.
+        var dependentDocumentIds = await context.EvidenceLinks.AsNoTracking()
+            .Where(l => documentIds.Contains(l.RelatedDocumentId) && !documentIds.Contains(l.EvidenceDocumentId)).Select(l => l.RelatedDocumentId).Distinct().ToListAsync();
+        var dependentVersion = await context.EvidenceVersionCycleAssignments.AsNoTracking()
+            .AnyAsync(a => versionIds.Contains(a.VersionId) && !documentIds.Contains(a.DocumentId));
+        if (dependentDocumentIds.Count > 0 || dependentVersion)
+        {
+            var names = string.Join(", ", documentsToDelete.Where(d => dependentDocumentIds.Contains(d.DocumentId)).Select(d => d.Title).Distinct().Take(3));
+            var detail = names.Length > 0 ? $" ({names})" : "";
+            return Conflict(new { success = false, error = $"A selected document{detail} is referenced by evidence outside this selection. Restore it or review its evidence links before permanently deleting it. No items were deleted." });
+        }
+
+        // Folder cascades must never remove a document or child folder that was
+        // not in the explicit deleted-item selection.
+        var remainingFolder = await context.Folders.IgnoreQueryFilters().AnyAsync(f => f.ParentFolderId.HasValue && folderIdsToDelete.Contains(f.ParentFolderId.Value) && !folderIdsToDelete.Contains(f.FolderId));
+        var remainingDocument = await context.Documents.IgnoreQueryFilters().AnyAsync(d => folderIdsToDelete.Contains(d.FolderId) && !documentIds.Contains(d.DocumentId));
+        if (remainingFolder || remainingDocument)
+            return Conflict(new { success = false, error = "A selected folder contains items outside this deletion. Review or restore the folder before trying again. No items were deleted." });
+
+        try
+        {
+            await using var transaction = await context.Database.BeginTransactionAsync();
             foreach (var document in documentsToDelete) document.CurrentVersionId = null;
             await context.SaveChangesAsync();
+            // Version-cycle assignments use RESTRICT on version_id. Remove only
+            // assignments belonging to documents being purged, before versions.
+            await context.EvidenceVersionCycleAssignments.Where(a => documentIds.Contains(a.DocumentId)).ExecuteDeleteAsync();
+            // Remove links owned by purged evidence first, including links to
+            // another document in the same selection (whose FK is RESTRICT).
+            await context.EvidenceLinks.Where(l => documentIds.Contains(l.EvidenceDocumentId)).ExecuteDeleteAsync();
             var approvals = await context.Approvals
                 .Where(a => a.Documents.Any() && a.Documents.All(ad => documentIds.Contains(ad.DocumentId)))
                 .ToListAsync();
@@ -114,11 +154,26 @@ public class RecycleBinController(
             await context.SaveChangesAsync();
             await transaction.CommitAsync();
         }
+        catch (Exception ex) when (ex is DbUpdateException or PostgresException)
+        {
+            logger.LogError(ex, "Recycle bin database purge failed for {DocumentCount} documents and {FolderCount} folders", documentsToDelete.Count, foldersToDelete.Count);
+            return Conflict(new { success = false, error = "The recycle bin could not be emptied because a database record is still linked to a selected item or the database schema needs updating. No items were deleted. Ask an administrator to check the API log." });
+        }
 
-        foreach (var key in storageKeys)
+        // Versions can share a stored object after a revert or copy. Preserve
+        // every key still referenced by any surviving (including tombstoned) version.
+        var sharedKeys = await context.DocumentVersions.IgnoreQueryFilters().AsNoTracking()
+            .Where(v => storageKeys.Contains(v.S3ObjectKey)).Select(v => v.S3ObjectKey).Distinct().ToListAsync();
+        var keysToDelete = storageKeys.Except(sharedKeys).ToList();
+        var storageFailures = 0;
+        foreach (var key in keysToDelete)
         {
             try { await minioService.DeleteAsync(key); }
-            catch { /* Database purge is authoritative; storage cleanup is best-effort. */ }
+            catch (Exception ex)
+            {
+                storageFailures++;
+                logger.LogError(ex, "Recycle bin storage cleanup failed for object {ObjectKey}", key);
+            }
         }
         var ocrClient = httpClientFactory.CreateClient("OcrRag");
         foreach (var documentId in documentIds)
@@ -136,8 +191,10 @@ public class RecycleBinController(
                 logger.LogWarning(ex, "OCR index cleanup failed for document {DocumentId}", documentId);
             }
         }
-        await auditService.LogAsync(userId, AuditActions.RECYCLE_BIN_PURGED, new { request.EmptyAll, FoldersDeleted = foldersToDelete.Count, DocumentsDeleted = documentsToDelete.Count, FilesDeleted = storageKeys.Count });
-        return Ok(new { success = true, message = request.EmptyAll ? "Recycle Bin emptied permanently" : "Selected items deleted permanently" });
+        await auditService.LogAsync(userId, AuditActions.RECYCLE_BIN_PURGED, new { request.EmptyAll, FoldersDeleted = foldersToDelete.Count, DocumentsDeleted = documentsToDelete.Count, FilesDeleted = keysToDelete.Count - storageFailures, StorageFailures = storageFailures });
+        var message = request.EmptyAll ? "Recycle Bin emptied permanently" : "Selected items deleted permanently";
+        if (storageFailures > 0) message += $". {storageFailures} stored file(s) could not be removed; ask an administrator to check the API log.";
+        return Ok(new { success = true, message });
     }
 
     private sealed record RecycleBinItem(Guid Id, string Type, string Name, DateTime DeletedAt, Guid? DeletedById, Guid? DeletionBatchId, Guid? ParentFolderId);

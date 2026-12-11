@@ -12,6 +12,7 @@ public class DmsContext : DbContext
     public DbSet<DmsFolder> Folders => Set<DmsFolder>();
     public DbSet<DmsFolderPermission> FolderPermissions => Set<DmsFolderPermission>();
     public DbSet<DmsFolderManager> FolderManagers => Set<DmsFolderManager>();
+    public DbSet<DmsFolderVp> FolderVps => Set<DmsFolderVp>();
     public DbSet<DmsDocument> Documents => Set<DmsDocument>();
     public DbSet<DmsLibraryShortcut> LibraryShortcuts => Set<DmsLibraryShortcut>();
     public DbSet<DmsDocumentVersion> DocumentVersions => Set<DmsDocumentVersion>();
@@ -115,6 +116,7 @@ public class DmsContext : DbContext
         modelBuilder.Entity<DmsFolder>().ToTable("dms_folders").HasKey(f => f.FolderId);
         modelBuilder.Entity<DmsFolderPermission>().ToTable("dms_folder_permissions").HasKey(fp => fp.PermissionId);
         modelBuilder.Entity<DmsFolderManager>().ToTable("dms_folder_managers").HasKey(fm => new { fm.FolderId, fm.UserId });
+        modelBuilder.Entity<DmsFolderVp>().ToTable("dms_folder_vps").HasKey(vp => new { vp.FolderId, vp.UserId });
         modelBuilder.Entity<DmsDocument>().ToTable("dms_documents").HasKey(d => d.DocumentId);
         modelBuilder.Entity<DmsLibraryShortcut>().ToTable("dms_library_shortcuts").HasKey(s => s.ShortcutId);
         modelBuilder.Entity<DmsFolder>().HasQueryFilter(f => f.DeletedAt == null);
@@ -276,6 +278,9 @@ public class DmsContext : DbContext
             .WithMany()
             .HasForeignKey(fm => fm.UserId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<DmsFolderVp>().HasOne<DmsFolder>().WithMany().HasForeignKey(vp => vp.FolderId).OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<DmsFolderVp>().HasOne<DmsUser>().WithMany().HasForeignKey(vp => vp.UserId).OnDelete(DeleteBehavior.Cascade);
 
         // Documents: folder (RESTRICT) + owner (RESTRICT) + current version (SET NULL)
         modelBuilder.Entity<DmsDocument>()

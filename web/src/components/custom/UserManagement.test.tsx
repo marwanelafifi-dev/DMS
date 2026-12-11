@@ -32,6 +32,7 @@ describe('UserManagement ownership transfer targets', () => {
     }));
     vi.spyOn(apiClient, 'getPageAccessRoles').mockResolvedValue({ success: true, data: [] });
     vi.spyOn(apiClient, 'getGroups').mockResolvedValue({ success: true, data: [] });
+    vi.spyOn(apiClient, 'getGoogleDirectorySyncStatus').mockResolvedValue({ success: true, data: null } as never);
   });
 
   it('offers active users loaded outside the current page as transfer recipients', async () => {

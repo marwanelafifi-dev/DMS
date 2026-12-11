@@ -2,6 +2,59 @@
 
 The production-style deployment runs the same Compose project on an x86_64 Ubuntu host. Transfer a logical PostgreSQL dump, the MinIO and OCR named-volume archives, the exact application images, the source release, and the uncommitted `.env` secret file. Do not copy running container filesystems as the source of record.
 
+## VP approval and release controls
+
+The VP workflow and release-control update requires migrations 142, 143 and 144
+on an existing database, in that order, before rebuilding the API and web. Apply
+only migrations not already applied: migration 142 grants VP-stage visibility
+to Full Access and re-running it will restore that grant if manually removed.
+Use the same Compose files and project options as the running installation.
+Migration 144 reconciles only a released document's current version when its
+latest recorded workflow explicitly approved that same version. It does not
+invent historical reviewers or audit events and does not repair ambiguous rows.
+
+For a database on which none of 142–144 has been applied:
+
+```bash
+cd /opt/dms
+set -e
+for migration in \
+  infra/db/init/142_vp_approval_stage.sql \
+  infra/db/init/143_folder_vp_assignments.sql \
+  infra/db/init/144_fix_released_current_version_status.sql; do
+  docker compose exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$migration"
+done
+docker compose up -d --no-deps --build api web
+```
+
+Create the VP role and assign eligible VP reviewers to each relevant folder.
+Reviewers also need Document Workflow, VP Approval, Approve and folder read
+access. Existing VP-stage documents need folder assignments before a VP can
+see or act on them. Direct legacy submission/approval/rejection and bulk
+approval/rejection no longer perform decisions; use Document Workflow. Bulk
+download and delete remain available. Review any previously submitted legacy
+documents without a workflow record separately; migration 144 does not create
+approval records or infer missing decisions.
+
+### Recycle Bin verification
+
+The purge change has not yet been verified against the affected PostgreSQL
+records. Test it on a separate staging database and object store with disposable
+data before using Empty Recycle Bin on production:
+
+1. Delete a test document, permanently delete it from the Recycle Bin, and
+   verify its database records and unshared stored file are removed.
+2. Repeat with an evidence document and its version-cycle assignment. Verify
+   the purge succeeds when all related records belong to the selected document.
+3. Try to purge a document referenced by evidence outside the selection, and
+   one with protected OCR or electronic signature records. Verify the operation
+   reports the reason and leaves every selected item intact.
+4. Test a version whose stored object is shared with a surviving version; the
+   surviving document must remain downloadable.
+5. If a purge fails, record the exact displayed message and corresponding API
+   error log, including any PostgreSQL constraint name. The earlier screenshot
+   alone does not identify the production failure's cause.
+
 ## Existing evidence ID inventory and renumbering (2026-11-29)
 
 The evidence format is `SWS-E001-27-9001` / `SWS-E001-27-27001`.

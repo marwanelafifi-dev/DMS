@@ -38,7 +38,22 @@ interface PendingApprovalItem {
   fileName: string;
   ownerName: string;
   createdBy?: string;
-  stageKey: 'qa-queue' | 'manager-queue' | 'release-queue';
+  stageKey: 'qa-queue' | 'manager-queue' | 'release-queue' | 'vp-queue';
+}
+
+// Task and approval endpoints are paginated. A partial page is not a reliable
+// personal count, especially for users who can see the full register.
+async function loadAllPages<T>(load: (page: number) => Promise<{ success?: boolean; error?: string; data?: T[]; totalPages?: number }>): Promise<{ data: T[] }> {
+  const first = await load(1);
+  if (first.success === false) throw new Error(first.error || 'Unable to load records');
+  const data = [...asArray<T>(first.data)];
+  const pages = Math.max(1, first.totalPages ?? 1);
+  for (let page = 2; page <= pages; page++) {
+    const next = await load(page);
+    if (next.success === false) throw new Error(next.error || 'Unable to load records');
+    data.push(...asArray<T>(next.data));
+  }
+  return { data };
 }
 
 function flattenQueueResult(
@@ -68,9 +83,15 @@ export function Dashboard() {
   const { user } = useAuth();
   const pageAccess = usePageAccess();
   const canApprove = pageAccess?.canApprove === true;
+  const canViewQa = pageAccess?.canViewQaStage === true;
+  const canViewManager = pageAccess?.canViewManagerStage === true;
+  const canViewFinal = pageAccess?.canViewFinalReleaseStage === true;
+  const canViewVp = pageAccess?.canViewVpApprovalStage === true;
   const [tasks, setTasks] = useState<Task[]>([]);
   const [recentDocs, setRecentDocs] = useState<Document[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<PendingApprovalItem[]>([]);
+  const [approvalLoadFailed, setApprovalLoadFailed] = useState(false);
+  const [taskLoadFailed, setTaskLoadFailed] = useState(false);
   const [announcements, setAnnouncements] = useState<AnnouncementSummary[]>([]);
   const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
   // Set when a real Announcement notification is clicked (see
@@ -96,37 +117,36 @@ export function Dashboard() {
       setIsLoading(true);
       setLoadError(null);
 
-      // Loaded independently so one failing endpoint still leaves the rest of the
-      // dashboard usable instead of blanking the whole page. A role without
-      // access to a given stage gets a 403 for that one call, which just
-      // resolves to an empty list for that stage below — same graceful
-      // degradation as any other failed call here.
-      const [taskResult, documentResult, qaResult, managerResult, releaseResult, announcementResult] = await Promise.allSettled([
-        apiClient.getTasks(),
+      // Load permitted queues independently so a failed endpoint does not
+      // prevent the rest of the dashboard from being displayed.
+      const [taskResult, documentResult, qaResult, managerResult, releaseResult, vpResult, announcementResult] = await Promise.allSettled([
+        loadAllPages<Task>((page) => apiClient.getTasks({ page, pageSize: 200 })),
         apiClient.getDocuments(),
-        canApprove ? apiClient.getQaReviewQueue({ pageSize: 100 }) : Promise.resolve({ data: [] }),
-        canApprove ? apiClient.getManagerReviewQueue({ pageSize: 100 }) : Promise.resolve({ data: [] }),
-        canApprove ? apiClient.getFinalReleaseQueue({ pageSize: 100 }) : Promise.resolve({ data: [] }),
+        canApprove && canViewQa ? loadAllPages((page) => apiClient.getQaReviewQueue({ page, pageSize: 100 })) : Promise.resolve({ data: [] }),
+        canApprove && canViewManager ? loadAllPages((page) => apiClient.getManagerReviewQueue({ page, pageSize: 100 })) : Promise.resolve({ data: [] }),
+        canApprove && canViewFinal ? loadAllPages((page) => apiClient.getFinalReleaseQueue({ page, pageSize: 100 })) : Promise.resolve({ data: [] }),
+        canApprove && canViewVp ? loadAllPages((page) => apiClient.getVpApprovalQueue({ page, pageSize: 100 })) : Promise.resolve({ data: [] }),
         apiClient.getAnnouncements(),
       ]);
 
       if (cancelled) return;
 
       setTasks(taskResult.status === 'fulfilled' ? asArray<Task>(taskResult.value.data) : []);
+      setTaskLoadFailed(taskResult.status === 'rejected');
       setRecentDocs(documentResult.status === 'fulfilled' ? asArray<Document>(documentResult.value.data) : []);
       setPendingApprovals([
         ...flattenQueueResult(qaResult, 'qa-queue'),
         ...flattenQueueResult(managerResult, 'manager-queue'),
         ...flattenQueueResult(releaseResult, 'release-queue'),
+        ...flattenQueueResult(vpResult, 'vp-queue'),
       ]);
+      setApprovalLoadFailed([qaResult, managerResult, releaseResult, vpResult].some((result) => result.status === 'rejected'));
       setAnnouncements(announcementResult.status === 'fulfilled' ? asArray<AnnouncementSummary>(announcementResult.value.data) : []);
 
-      // A rejected queue call (qa/manager/release) usually just means this
-      // role has no access to that stage — a normal, expected 403, not a
-      // real failure worth surfacing as a load-error banner.
       const failed = [
         taskResult.status === 'rejected' ? 'tasks' : null,
         documentResult.status === 'rejected' ? 'documents' : null,
+        [qaResult, managerResult, releaseResult, vpResult].some((result) => result.status === 'rejected') ? 'approval queues' : null,
       ].filter(Boolean);
 
       setLoadError(failed.length > 0 ? `Could not load ${failed.join(', ')}. Showing what is available.` : null);
@@ -136,7 +156,7 @@ export function Dashboard() {
 
     void loadDashboardData();
     return () => { cancelled = true; };
-  }, [currentUserId, canApprove]);
+  }, [currentUserId, canApprove, canViewQa, canViewManager, canViewFinal, canViewVp]);
 
   useEffect(() => {
     if (!highlightedAnnouncementId || announcements.length === 0) return;
@@ -175,36 +195,33 @@ export function Dashboard() {
     const time = dueTime(value);
     return time === null ? 'no date' : new Date(time).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
   };
+  const today = new Date();
+  const localToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const isOverdue = (task: Task) => task.status !== 'done' && task.status !== 'completed' && Boolean(task.dueDate) && task.dueDate.slice(0, 10) < localToday;
 
-  const myTasks = tasks.filter((t) => t.assignedTo === currentUserId);
+  const myTasks = tasks.filter((t) => t.assignedTo === currentUserId || (t.assignedToGroupId && t.assignedToGroupMemberIds?.includes(currentUserId)));
   const myNormalTasks = myTasks.filter((task) => task.taskType !== 'pcar');
   const myPcars = myTasks.filter((task) => task.taskType === 'pcar');
   const isClosedWorkItem = (task: Task) => task.status === 'done' || task.status === 'completed';
   const openPcars = myPcars.filter((task) => !isClosedWorkItem(task)).length;
   const overduePcars = myPcars.filter((task) => {
-    const due = dueTime(task.dueDate);
-    return !isClosedWorkItem(task) && due !== null && due < Date.now();
+    return isOverdue(task);
   }).length;
   const openReadinessTasks = myNormalTasks.filter((task) => !isClosedWorkItem(task)).length;
   const overdueReadinessTasks = myNormalTasks.filter((task) => {
-    const due = dueTime(task.dueDate);
-    return !isClosedWorkItem(task) && due !== null && due < Date.now();
+    return isOverdue(task);
   }).length;
   const taskStats = {
     open: myTasks.filter((t) => t.status === 'open').length,
     inProgress: myTasks.filter((t) => t.status === 'in_progress').length,
     done: myTasks.filter((t) => t.status === 'done').length,
-    overdue: myTasks.filter((t) => {
-      const due = dueTime(t.dueDate);
-      return t.status !== 'done' && due !== null && due < Date.now();
-    }).length,
+    overdue: myTasks.filter(isOverdue).length,
   };
   const myCheckedOutDocs = recentDocs.filter((doc) => doc.checkoutStatus === 'checked_out' && doc.checkedOutBy === currentUserId);
   const mySubmissionsInReview = recentDocs.filter((doc) => doc.uploadedBy === currentUserId && doc.status === 'pending_approval');
-  // The queues return every pending document in that stage; anything the
-  // current user submitted themselves belongs in "My Submitted Documents"
-  // instead, so it is excluded here to avoid double-counting.
-  const approvalsForMe = pendingApprovals.filter((approval) => approval.createdBy !== currentUserId);
+  // Exclude the submitter's own work from general queues. VP entries are
+  // already scoped to folder-assigned reviewers by the server.
+  const approvalsForMe = pendingApprovals.filter((approval) => approval.stageKey === 'vp-queue' || approval.createdBy !== currentUserId);
   const approvalDeepLink = (approval: PendingApprovalItem) =>
     `/approvals?tab=${approval.stageKey}&approvalId=${encodeURIComponent(approval.approvalId)}&documentId=${encodeURIComponent(approval.documentId)}`;
   // The real stage, not a department-based guess — same resolution the
@@ -227,12 +244,12 @@ export function Dashboard() {
 
 
   const metrics = [
-    { label: 'My Open Tasks', value: taskStats.open + taskStats.inProgress, valueClass: 'text-[#2d3d80] dark:text-white', detail: `${myTasks.filter((task) => task.priority === 'critical').length} critical`, detailClass: 'text-[#e24c53]', action: () => { const openTask = myTasks.find((t) => t.status === 'open' || t.status === 'in_progress'); navigate(openTask ? `/tasks?highlight=${encodeURIComponent(openTask.taskId)}` : '/tasks'); } },
-    { label: 'My Overdue Tasks', value: taskStats.overdue, valueClass: taskStats.overdue > 0 ? 'text-[#e24c53]' : 'text-[#2d3d80] dark:text-white', detail: taskStats.overdue > 0 ? 'Needs attention' : 'All on track', detailClass: taskStats.overdue > 0 ? 'text-[#e24c53]' : 'text-[#319d68]', action: () => { const overdueTask = myTasks.find((t) => { const due = dueTime(t.dueDate); return t.status !== 'done' && due !== null && due < Date.now(); }); navigate(overdueTask ? `/tasks?highlight=${encodeURIComponent(overdueTask.taskId)}` : '/tasks'); } },
+    { label: 'My Open Tasks', value: taskLoadFailed ? '—' : taskStats.open + taskStats.inProgress, valueClass: 'text-[#2d3d80] dark:text-white', detail: taskLoadFailed ? 'Unable to load' : `${myTasks.filter((task) => task.priority === 'critical').length} critical`, detailClass: 'text-[#e24c53]', action: () => { const openTask = myTasks.find((t) => t.status === 'open' || t.status === 'in_progress'); navigate(openTask ? `/tasks?highlight=${encodeURIComponent(openTask.taskId)}` : '/tasks'); } },
+    { label: 'My Overdue Tasks', value: taskLoadFailed ? '—' : taskStats.overdue, valueClass: taskStats.overdue > 0 ? 'text-[#e24c53]' : 'text-[#2d3d80] dark:text-white', detail: taskLoadFailed ? 'Unable to load' : taskStats.overdue > 0 ? 'Needs attention' : 'All on track', detailClass: taskStats.overdue > 0 ? 'text-[#e24c53]' : 'text-[#319d68]', action: () => { const overdueTask = myTasks.find(isOverdue); navigate(overdueTask ? `/tasks?highlight=${encodeURIComponent(overdueTask.taskId)}` : '/tasks'); } },
     { label: 'My Submitted Documents', value: mySubmissionsInReview.length, valueClass: 'text-[#6c4fd1] dark:text-[#b9a3f5]', detail: mySubmissionsNeedingCorrection > 0 ? `${mySubmissionsNeedingCorrection} need correction` : mySubmissionsInReview.length > 0 ? 'In the approval pipeline' : 'Nothing submitted', detailClass: mySubmissionsNeedingCorrection > 0 ? 'text-[#c73c44]' : 'text-[#6c4fd1] dark:text-[#b9a3f5]', action: () => navigate('/documents?mine=1') },
     { label: 'My Checked-Out Docs', value: myCheckedOutDocs.length, valueClass: 'text-[#2d3d80] dark:text-white', detail: myCheckedOutDocs.length > 0 ? '60-min lock window' : 'None checked out', detailClass: 'text-[#64748b] dark:text-slate-400', action: () => navigate(myCheckedOutDocs[0] ? `/documents?preview=${encodeURIComponent(myCheckedOutDocs[0].documentId)}` : '/documents') },
   ];
-  if (canApprove) metrics.splice(2, 0, { label: 'Awaiting My Approval', value: approvalsForMe.length, valueClass: 'text-[#d27a08]', detail: approvalsForMe.length > 0 ? 'Review needed' : 'Nothing pending', detailClass: 'text-[#d27a08]', action: () => navigate(approvalsForMe[0] ? approvalDeepLink(approvalsForMe[0]) : '/approvals') });
+  if (canApprove) metrics.splice(2, 0, { label: 'Awaiting My Approval', value: approvalLoadFailed ? '—' : approvalsForMe.length, valueClass: 'text-[#d27a08]', detail: approvalLoadFailed ? 'Some queues unavailable' : approvalsForMe.length > 0 ? 'Review needed' : 'Nothing pending', detailClass: 'text-[#d27a08]', action: () => navigate(approvalsForMe[0] ? approvalDeepLink(approvalsForMe[0]) : '/approvals') });
 
   const taskIcons = [Clock3, CheckCircle2, TriangleAlert, ClipboardCheck];
   const taskColors = ['border-[#f2b51d] text-[#e4a400]', 'border-[#3f8bca] text-[#3f8bca]', 'border-[#ef6b70] text-[#ef5b61]', 'border-[#cbd5e3] text-[#8292aa]'];
@@ -362,7 +379,8 @@ export function Dashboard() {
                 <button onClick={() => navigate('/approvals')} className="text-xs font-medium text-[#3f8bca] hover:underline">View all</button>
               </div>
               <div className="mt-3 space-y-2">
-                {approvalsForMe.length === 0 && (
+                {approvalLoadFailed && <p className="px-1 py-2 text-sm text-red-700 dark:text-red-300">Some approval queues could not be loaded. Open Document Workflow to retry.</p>}
+                {!approvalLoadFailed && approvalsForMe.length === 0 && (
                   <p className="px-1 py-4 text-sm text-[#718198]">Nothing waiting on your review.</p>
                 )}
                 {approvalsForMe.slice(0, 4).map((approval) => (

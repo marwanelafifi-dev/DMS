@@ -70,7 +70,7 @@ describe('PCAR true modal behavior', () => {
     renderHighlightedPcar();
 
     expect(await screen.findByRole('heading', { name: task.title })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove tag Quality' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove tag Quality' })).toBeInTheDocument());
     const overlay = document.querySelector<HTMLElement>('[data-modal-overlay="true"]');
     expect(overlay).not.toBeNull();
     await user.click(overlay!);
@@ -83,6 +83,7 @@ describe('PCAR true modal behavior', () => {
   it('closes on Escape', async () => {
     renderHighlightedPcar();
     expect(await screen.findByRole('heading', { name: task.title })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove tag Quality' })).toBeInTheDocument());
 
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByText('Issue Description')).not.toBeInTheDocument());
