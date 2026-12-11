@@ -44,6 +44,7 @@ interface QueueApproval {
   documents: QueueDocument[];
   linkedTask?: LinkedTask | null;
   blocked?: boolean;
+  canMakeVpDecision?: boolean;
 }
 
 const formatDate = (dateString: string) => {
@@ -591,7 +592,7 @@ function ApprovalQueueTable({
                           : 'bg-[#2f3e83] hover:bg-[#263472]'
                       }`}
                     >
-                      {actionLabel}
+                      {originTab === 'vp-queue' && approval.canMakeVpDecision !== true ? 'View' : actionLabel}
                     </button>
                   </div>
                 </td>

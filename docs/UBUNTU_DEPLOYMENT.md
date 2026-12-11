@@ -40,6 +40,11 @@ download and delete remain available. Review any previously submitted legacy
 documents without a workflow record separately; migration 144 does not create
 approval records or infer missing decisions.
 
+Full Access users with VP-stage visibility can monitor the entire VP Approval
+queue and open its review details. The VP approval and correction decisions
+remain limited to the folder's assigned VP reviewers with the necessary action
+permissions. Monitoring-only items do not count as personal Dashboard approvals.
+
 Assigned folder managers automatically receive access to view, download,
 upload, update and delete files, and edit folder metadata. They cannot delete
 or move that folder, manage its folder/file permissions or change reviewer

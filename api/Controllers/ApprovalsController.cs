@@ -363,7 +363,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument.CurrentStage == "manager_review" && !await IsFolderOwnerOrManagerAsync(userId, documentId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's owner or assigned managers can review this document" });
 
-            if (approvalDocument.CurrentStage == "vp_approval" && !await IsAssignedFolderVpAsync(userId, documentId))
+            var isAssignedVp = approvalDocument.CurrentStage == "vp_approval" && await IsAssignedFolderVpAsync(userId, documentId);
+            if (approvalDocument.CurrentStage == "vp_approval" && !VpApprovalVisibilityRules.CanViewDetail(isAssignedVp, access?.BypassFolderPermissions == true))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's assigned VP reviewers can review this document" });
 
             if (approvalDocument.Document != null && !await HasFolderReadAccessAsync(context, accessOverrideService, userId, approvalDocument.Document.FolderId))
@@ -394,6 +395,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                     approvalDocument.ManagerNotes,
                     approvalDocument.ReleaseNotes,
                     approvalDocument.VpNotes,
+                    canMakeVpDecision = isAssignedVp,
                     // What the submitter themselves typed into "Approval Notes
                     // (Optional)" at submit time — real bug found live: this was
                     // always sent by the frontend but SubmitApprovalRequest had no
@@ -455,8 +457,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
         if (stage == "manager_review")
             query = query.Where(ad => context.Folders.Any(f => f.FolderId == ad.Document!.FolderId && f.OwnerId == userId)
                 || context.FolderManagers.Any(m => m.FolderId == ad.Document!.FolderId && m.UserId == userId));
+        var canMonitorAllVp = stage == "vp_approval" && (await GetPageAccessRoleAsync(context, userId))?.BypassFolderPermissions == true;
         if (stage == "vp_approval")
-            query = query.Where(ad => context.FolderVps.Any(v => v.FolderId == ad.Document!.FolderId && v.UserId == userId));
+            query = VpApprovalVisibilityRules.ApplyQueueScope(query, context.FolderVps.AsNoTracking(), userId, canMonitorAllVp);
 
         query = query.OrderByDescending(ad => ad.UpdatedAt);
 
@@ -466,6 +469,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync();
+
+        var assignedVpFolderIds = stage == "vp_approval"
+            ? (await context.FolderVps.AsNoTracking().Where(v => v.UserId == userId).Select(v => v.FolderId).ToListAsync()).ToHashSet()
+            : new HashSet<Guid>();
 
         var data = new List<object>();
         foreach (var ad in items)
@@ -492,6 +499,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 documents = new[] { ToQueueDocument(ad) },
                 linkedTask,
                 blocked = linkedTask != null,
+                canMakeVpDecision = stage == "vp_approval" && ad.Document != null && assignedVpFolderIds.Contains(ad.Document.FolderId),
             });
         }
 

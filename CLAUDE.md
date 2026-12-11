@@ -1,5 +1,10 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — Full Access visibility of VP Approval
+
+- Full Access users with VP-stage visibility can monitor every VP Approval queue item and open its review details. Other users remain scoped to their assigned folders. Monitoring does not grant the VP decision: approving/releasing or requesting correction still requires the assigned VP and the existing workflow permissions.
+- Queue and detail responses identify whether the current user can make the VP decision. The Dashboard excludes monitoring-only items from the personal approval count, and the review modal explains why a monitoring-only user cannot decide. Existing VP workflow and folder assignments are unchanged; no database migration is required. Verify the change against a PostgreSQL staging environment; SQL translation and unit/UI tests do not prove the state of production documents.
+
 ## 2026-12-11 — Folder Permissions display order
 
 - The Folder Permissions window lists assigned VP(s), then Owner, then Manager(s). This is a display-order change; Owner and VP continue to have the same folder administrator baseline, and approval stages are unchanged. It requires a web rebuild and no database migration.

@@ -185,7 +185,7 @@ describe('dashboard', () => {
 
   it('shows assigned VP approvals and links to the VP queue', async () => {
     mockUsePageAccess.mockReturnValue({ canApprove: true, canViewVpApprovalStage: true });
-    vi.spyOn(apiClient, 'getVpApprovalQueue').mockResolvedValue({ success: true, data: [{ approvalId: 'vp-approval', createdBy: TEST_USER_ID, documents: [{ documentId: 'vp-doc', fileName: 'VP procedure', ownerName: 'Owner' }] }] } as never);
+    vi.spyOn(apiClient, 'getVpApprovalQueue').mockResolvedValue({ success: true, data: [{ approvalId: 'vp-approval', createdBy: TEST_USER_ID, canMakeVpDecision: true, documents: [{ documentId: 'vp-doc', fileName: 'VP procedure', ownerName: 'Owner' }] }] } as never);
     renderDashboard();
     const user = userEvent.setup();
     await user.click(await screen.findByText('VP procedure'));
@@ -203,5 +203,14 @@ describe('dashboard', () => {
     expect(metricValue('My Open Tasks')).toBe('2');
     expect(metricValue('My Overdue Tasks')).toBe('1');
     expect(apiClient.getTasks).toHaveBeenCalledWith({ page: 2, pageSize: 200 });
+  });
+
+  it('does not count VP items visible only for monitoring as personal approvals', async () => {
+    mockUsePageAccess.mockReturnValue({ canApprove: true, canViewVpApprovalStage: true });
+    vi.spyOn(apiClient, 'getVpApprovalQueue').mockResolvedValue({ success: true, data: [{ approvalId: 'vp-other', canMakeVpDecision: false, documents: [{ documentId: 'vp-doc', fileName: 'Another VP procedure' }] }] } as never);
+    renderDashboard();
+    expect(await screen.findByText('Nothing waiting on your review.')).toBeInTheDocument();
+    expect(metricValue('Awaiting My Approval')).toBe('0');
+    expect(screen.queryByText('Another VP procedure')).not.toBeInTheDocument();
   });
 });

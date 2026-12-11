@@ -25,6 +25,7 @@ interface ApprovalDocumentDetail {
   managerNotes?: string | null;
   releaseNotes?: string | null;
   vpNotes?: string | null;
+  canMakeVpDecision?: boolean;
   description?: string | null;
   submissionNote?: string | null;
   fileName: string;
@@ -604,7 +605,12 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
               )}
 
               {/* ---- Stage 4: VP Approval ---- */}
-              {item.currentStage === 'vp_approval' && mode === 'view' && (
+              {item.currentStage === 'vp_approval' && item.canMakeVpDecision !== true && mode === 'view' && (
+                <div className="rounded border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-900/20 dark:text-blue-200">
+                  You can view this review. Only an assigned VP reviewer can approve or request correction.
+                </div>
+              )}
+              {item.currentStage === 'vp_approval' && item.canMakeVpDecision === true && mode === 'view' && (
                 <div className="flex flex-wrap gap-3">
                   <Button onClick={() => setMode('accept')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} className="flex-1">
                     <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Approve &amp; Release

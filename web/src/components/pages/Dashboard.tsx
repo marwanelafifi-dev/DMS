@@ -38,6 +38,7 @@ interface PendingApprovalItem {
   fileName: string;
   ownerName: string;
   createdBy?: string;
+  canMakeVpDecision: boolean;
   stageKey: 'qa-queue' | 'manager-queue' | 'release-queue' | 'vp-queue';
 }
 
@@ -71,6 +72,7 @@ function flattenQueueResult(
         fileName: doc.fileName ?? 'Document',
         ownerName: doc.ownerName ?? 'Unknown owner',
         createdBy: item.createdBy,
+        canMakeVpDecision: item.canMakeVpDecision === true,
         stageKey,
       };
     })
@@ -219,9 +221,9 @@ export function Dashboard() {
   };
   const myCheckedOutDocs = recentDocs.filter((doc) => doc.checkoutStatus === 'checked_out' && doc.checkedOutBy === currentUserId);
   const mySubmissionsInReview = recentDocs.filter((doc) => doc.uploadedBy === currentUserId && doc.status === 'pending_approval');
-  // Exclude the submitter's own work from general queues. VP entries are
-  // already scoped to folder-assigned reviewers by the server.
-  const approvalsForMe = pendingApprovals.filter((approval) => approval.stageKey === 'vp-queue' || approval.createdBy !== currentUserId);
+  // Full Access can monitor the VP queue, but only assigned VP work belongs
+  // in the personal approval count.
+  const approvalsForMe = pendingApprovals.filter((approval) => approval.stageKey === 'vp-queue' ? approval.canMakeVpDecision : approval.createdBy !== currentUserId);
   const approvalDeepLink = (approval: PendingApprovalItem) =>
     `/approvals?tab=${approval.stageKey}&approvalId=${encodeURIComponent(approval.approvalId)}&documentId=${encodeURIComponent(approval.documentId)}`;
   // The real stage, not a department-based guess — same resolution the
