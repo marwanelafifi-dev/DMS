@@ -50,7 +50,7 @@ public class BaseController : ControllerBase
     protected static async Task<string?> GetEffectiveRoleAsync(DmsContext context, Guid userId, Guid? folderId)
     {
         var user = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId);
-        if (await AccessOverrideService.HasAssignedFolderVpAsync(context, user, folderId))
+        if (await AccessOverrideService.HasFolderAdministratorAssignmentAsync(context, user, folderId))
             return FolderRoles.Admin;
         if (folderId.HasValue)
         {
@@ -156,12 +156,8 @@ public class BaseController : ControllerBase
             folderIds.UnionWith(allFolderIds);
         }
 
-        // A folder's own Owner (see EditFolderModal) now has real, guaranteed
-        // access to it (AccessOverrideService.ResolveAsync) — but that alone
-        // never made the folder actually show up in the library/tree, since
-        // this method (list/browse visibility) is a completely separate
-        // computation. Without this, an owner could open the folder directly
-        // by a known ID/deep link but never find it by browsing.
+        // Include owned folders in the candidate list before applying the same
+        // read-deny rules that apply to assigned VPs and other folder admins.
         var ownedFolderIds = await context.Folders.AsNoTracking()
             .Where(f => f.OwnerId == userId).Select(f => f.FolderId).ToListAsync();
         folderIds.UnionWith(ownedFolderIds);

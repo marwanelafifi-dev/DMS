@@ -26,20 +26,17 @@ public class AccessOverrideService(DmsContext context)
             return Task.FromResult(false);
         return context.FolderVps.AsNoTracking().AnyAsync(v => v.FolderId == folderId!.Value && v.UserId == user!.UserId);
     }
-    private static readonly Func<DmsAccessOverride, bool?> NoSelector = _ => null;
 
-    // A folder's Owner (see EditFolderModal) gets a guaranteed floor of
-    // access to that folder and every file directly inside it — everything
-    // except folder Delete, Manage Permissions, and Move (Cut), plus file-level
-    // Manage Permissions. File Move, Delete, and Unlock are deliberately
-    // included in the owner's guaranteed floor. Explicitly requested as a real effect of the
-    // Owner field, which previously was pure display metadata with zero
-    // actual permission consequence.
-    private static readonly HashSet<string> OwnerExcludedActions = new()
+    public static Task<bool> IsFolderOwnerAsync(DmsContext context, DmsUser? user, Guid? folderId)
     {
-        AccessOverrideActions.Delete, AccessOverrideActions.ManagePermissions, AccessOverrideActions.Cut,
-        AccessOverrideActions.FileManagePermissions,
-    };
+        if (!folderId.HasValue || user?.IsActive != true) return Task.FromResult(false);
+        return context.Folders.AsNoTracking().AnyAsync(f => f.FolderId == folderId.Value && f.OwnerId == user.UserId);
+    }
+
+    public static async Task<bool> HasFolderAdministratorAssignmentAsync(DmsContext context, DmsUser? user, Guid? folderId) =>
+        await IsFolderOwnerAsync(context, user, folderId) || await HasAssignedFolderVpAsync(context, user, folderId);
+
+    private static readonly Func<DmsAccessOverride, bool?> NoSelector = _ => null;
 
     private static Func<DmsAccessOverride, bool?> SelectorFor(string action) => action switch
     {
@@ -116,10 +113,8 @@ public class AccessOverrideService(DmsContext context)
     //      passed in already reflects the Reader/Writer folder-role tier's
     //      own real capabilities, so the guard only ever fires for actions
     //      that tier actually grants by default.
-    //   3. The folder's own Owner (per-folder, not a global role) gets the
-    //      same Deny-proof floor for every action except OwnerExcludedActions
-    //      — scoped to the exact folder they own and files directly inside
-    //      it (not sub-subfolders with a different owner of their own).
+    // Folder Owners and assigned VPs both use the same folder Admin baseline;
+    // neither assignment bypasses explicit deny overrides by itself.
     public async Task<bool> ResolveAsync(Guid userId, Guid? documentId, Guid? folderId, string action, bool roleAllows)
     {
         var user = await context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId);
@@ -136,9 +131,7 @@ public class AccessOverrideService(DmsContext context)
             governingFolderId = await context.Documents.AsNoTracking()
                 .Where(d => d.DocumentId == documentId).Select(d => (Guid?)d.FolderId).FirstOrDefaultAsync();
         }
-        var isOwner = governingFolderId.HasValue
-            && await context.Folders.AsNoTracking().AnyAsync(f => f.FolderId == governingFolderId.Value && f.OwnerId == userId);
-        var ownerFloor = isOwner && !OwnerExcludedActions.Contains(action);
+        var isOwner = await IsFolderOwnerAsync(context, user, governingFolderId);
 
         if (governingFolderId.HasValue && !isOwner && ManagerFolderAccessRules.AppliesTo(action))
         {
@@ -153,25 +146,14 @@ public class AccessOverrideService(DmsContext context)
             }
         }
 
-        var guaranteedFloor = (roleAllows && (pageAccessRole?.CanReadAllFolders == true || pageAccessRole?.CanReadWriteAllFolders == true))
-            || ownerFloor;
+        var guaranteedFloor = roleAllows && (pageAccessRole?.CanReadAllFolders == true || pageAccessRole?.CanReadWriteAllFolders == true);
 
         var (direct, group) = await GetApplicableOverridesAsync(userId, documentId, folderId);
         var selector = SelectorFor(action);
 
         var directDecisions = direct.Select(selector).Where(d => d.HasValue).Select(d => d!.Value).ToList();
-        if (directDecisions.Count > 0)
-        {
-            if (guaranteedFloor) return true;
-            return !directDecisions.Contains(false); // direct deny anywhere beats direct allow; no group input needed
-        }
-
         var groupDecisions = group.Select(selector).Where(d => d.HasValue).Select(d => d!.Value).ToList();
-        if (groupDecisions.Count == 0)
-            return roleAllows || ownerFloor;
-
-        if (guaranteedFloor) return true;
-        return !groupDecisions.Contains(false);
+        return FolderAccessDecisionRules.Resolve(roleAllows, guaranteedFloor, directDecisions, groupDecisions);
     }
 
     // Single-folder "can this user actually see this folder" check — same
@@ -195,7 +177,7 @@ public class AccessOverrideService(DmsContext context)
         }
 
         var hasGrant = await context.FolderPermissions.AsNoTracking().AnyAsync(p => p.UserId == userId && p.FolderId == folderId);
-        if (!hasGrant && await HasAssignedFolderVpAsync(context, user, folderId)) hasGrant = true;
+        if (!hasGrant && await HasFolderAdministratorAssignmentAsync(context, user, folderId)) hasGrant = true;
         if (!hasGrant && (pageAccessRole?.CanReadAllFolders == true || pageAccessRole?.CanReadWriteAllFolders == true))
             hasGrant = true;
         if (!hasGrant)

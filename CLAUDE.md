@@ -1,5 +1,10 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — Folder Owner and VP permission parity
+
+- The folder Owner and an assigned VP now receive the same folder Admin-level permission baseline on the exact folder and its direct files. The Owner's former special deny-proof floor was removed: explicit denies apply to both assignments. Independent global Full Access and global folder-access capabilities retain their own rules. The Folder Permissions description now explains both assignments consistently; folder ownership transfer remains a Full Access-only operation. No migration is required.
+- This supersedes older session notes below describing a deny-proof Owner floor. Verify Owner/VP allow and deny behavior, assignment changes, and stronger global access against an isolated PostgreSQL staging environment; local unit tests cannot establish database integration behavior.
+
 ## 2026-12-11 — Assigned manager folder permissions
 
 - Assigned folder managers automatically receive view/download/upload/update and delete-file access and can edit file and folder metadata. In that assigned folder they are denied folder deletion/move and managing folder/file permissions, including changing Manager or VP assignments. Folder ownership transfer remains Full Access-only. Automatic allows are still subject to explicit deny overrides.

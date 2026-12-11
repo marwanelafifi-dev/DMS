@@ -49,6 +49,13 @@ continues to require Full Access. Explicit deny overrides can still restrict
 the automatically allowed actions. These rules apply to existing assignments
 after the API update and need no additional migration.
 
+The folder Owner and assigned VP both receive an Admin-level permission
+baseline for the assigned folder and its direct files. Both remain subject to
+explicit deny overrides; an independent Full Access or global folder-access
+role retains its own rules. Folder ownership transfer still requires Full
+Access. Deploy this API/web update without an additional migration and test the
+owner and VP permissions, including explicit denies, in staging.
+
 ### Recycle Bin verification
 
 The purge change has not yet been verified against the affected PostgreSQL

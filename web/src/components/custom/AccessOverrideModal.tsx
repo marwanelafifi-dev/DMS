@@ -91,10 +91,8 @@ interface AccessOverrideModalProps {
   scope: { folderId?: string; documentId?: string };
   resourceName: string;
   resourceKind: 'file' | 'folder';
-  // Set only when resourceKind is 'folder' — shown as an always-on info row
-  // so the owner's real, automatic access is visible without needing a
-  // manual override entry to represent it (see AccessOverrideService.
-  // ResolveAsync's OwnerExcludedActions for exactly what this grants).
+  // Explain the automatic folder administrator assignment without presenting
+  // it as a manually managed override.
   ownerName?: string;
   managerIds?: string[];
   vpIds?: string[];
@@ -239,7 +237,7 @@ export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerNa
 
           {resourceKind === 'folder' && ownerName && (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
-              <span className="font-semibold">Owner: {ownerName}</span> — automatically has full access here, including file deletion and force-unlock. Folder Delete, Folder/File Manage Permissions, and Folder/File Move remain outside the guaranteed owner floor. This is automatic and doesn't need an override entry below.
+              <span className="font-semibold">Owner: {ownerName}</span> — automatically receives folder administrator access while assigned, like an assigned VP. Explicit deny permissions still apply.
             </div>
           )}
 

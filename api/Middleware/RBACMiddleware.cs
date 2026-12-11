@@ -299,7 +299,7 @@ public class RBACMiddleware
     // matching "managed by each folder permission using users or groups".
     private static async Task<string?> ResolveEffectiveFolderRoleAsync(DmsContext dbContext, DmsFolderPermission? permission, DmsUser user, Guid folderId)
     {
-        if (await AccessOverrideService.HasAssignedFolderVpAsync(dbContext, user, folderId))
+        if (await AccessOverrideService.HasFolderAdministratorAssignmentAsync(dbContext, user, folderId))
             return FolderRoles.Admin;
         if (permission != null)
             return permission.Role;
