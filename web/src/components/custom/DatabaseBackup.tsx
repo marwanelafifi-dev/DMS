@@ -148,6 +148,7 @@ export function DatabaseBackup() {
   const [selectedRecycleItemIds, setSelectedRecycleItemIds] = useState<Set<string>>(new Set());
   const [purgeMode, setPurgeMode] = useState<'selected' | 'all' | null>(null);
   const [isPurging, setIsPurging] = useState(false);
+  const [evidenceReferences, setEvidenceReferences] = useState<{ name: string; loading: boolean; error?: string; items: Array<{ evidenceLinkId: string; documentId: string; title: string; deletedAt?: string; cycleName?: string; programmeYear: number }> } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [ocrItems, setOcrItems] = useState<Array<{ documentId: string; title: string; fileName: string; isIndexed: boolean }>>([]);
   const [selectedOcrIds, setSelectedOcrIds] = useState<Set<string>>(new Set());
@@ -642,7 +643,14 @@ export function DatabaseBackup() {
                       <td className="px-3 py-3 font-medium text-[#26334d] dark:text-white">{item.name}</td>
                       <td className="px-3 py-3 text-[#718198]">{item.deletedBy || 'Unknown'}</td>
                       <td className="px-3 py-3 text-[#718198]">{new Date(item.deletedAt).toLocaleString()}</td>
-                      <td className="px-3 py-3 text-right"><Button variant="secondary" disabled={restoringItemId === item.id} onClick={() => handleRestoreItem(item)} leftIcon={<RotateCcw className="h-3.5 w-3.5" />}>{restoringItemId === item.id ? 'Restoring…' : 'Restore'}</Button></td>
+                      <td className="px-3 py-3 text-right"><div className="flex justify-end gap-2">{item.type === 'file' && <Button variant="secondary" onClick={async () => {
+                        setEvidenceReferences({ name: item.name, loading: true, items: [] });
+                        try {
+                          const result = await apiClient.getRecycleBinEvidence(item.id);
+                          if (!result.success) throw new Error(result.error || 'Unable to load linked evidence');
+                          setEvidenceReferences({ name: item.name, loading: false, items: result.data || [] });
+                        } catch (err: any) { setEvidenceReferences({ name: item.name, loading: false, items: [], error: err?.response?.data?.error || err.message || 'Unable to load linked evidence' }); }
+                      }}>Linked evidence</Button>}<Button variant="secondary" disabled={restoringItemId === item.id} onClick={() => handleRestoreItem(item)} leftIcon={<RotateCcw className="h-3.5 w-3.5" />}>{restoringItemId === item.id ? 'Restoring…' : 'Restore'}</Button></div></td>
                     </tr>
                   ))}
                 </tbody>
@@ -651,6 +659,20 @@ export function DatabaseBackup() {
           )}
         </CardBody>
       </Card>
+
+      {evidenceReferences && <ModalOverlay onClose={() => setEvidenceReferences(null)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4">
+        <div role="dialog" aria-modal="true" aria-label="Linked evidence" className="w-full max-w-xl rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900">
+          <h3 className="text-lg font-semibold text-navy-900 dark:text-white">Evidence linked to {evidenceReferences.name}</h3>
+          <p className="mt-1 text-sm text-[#64748b]">These evidence files reference this deleted document. Review their links before permanently deleting it.</p>
+          <div className="mt-4 max-h-[50vh] space-y-2 overflow-y-auto">
+            {evidenceReferences.loading ? <p>Loading…</p> : evidenceReferences.error ? <p role="alert" className="text-red-700">{evidenceReferences.error}</p> : evidenceReferences.items.length === 0 ? <p className="text-sm text-[#64748b]">No linked evidence files found.</p> : evidenceReferences.items.map((reference) => <div key={reference.evidenceLinkId} className="rounded border border-[#dbe2ec] p-3 text-sm dark:border-white/10">
+              {reference.deletedAt ? <span>{reference.title} (in Recycle Bin)</span> : <a className="font-medium text-[#286ca6] underline" href={`/documents?preview=${encodeURIComponent(reference.documentId)}`} target="_blank" rel="noreferrer">{reference.title}</a>}
+              <p className="mt-1 text-xs text-[#718198]">{reference.cycleName || `Audit programme ${reference.programmeYear}`}</p>
+            </div>)}
+          </div>
+          <div className="mt-4 flex justify-end"><Button variant="secondary" onClick={() => setEvidenceReferences(null)}>Close</Button></div>
+        </div>
+      </ModalOverlay>}
 
       {purgeMode && (
         <TypedConfirmModal

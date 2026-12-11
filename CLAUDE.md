@@ -1,5 +1,11 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — Evidence links and Recycle Bin references
+
+- A deleted process document may still be referenced by evidence; previously the Recycle Bin correctly blocked the purge but the evidence-link API hid the deleted target. The link view and Evidence folder's Supports process column now include accessible deleted targets with a Recycle Bin label. Folder and file read permissions still apply.
+- Evidence links can be added for an open audit cycle and removed with confirmation from the Evidence links dialog. Existing links are not automatically invented or reassigned. Link creation and removal now write audit records with the change. The Recycle Bin offers a Full Access-only Linked evidence view listing the actual referencing evidence, including deleted evidence.
+- Evidence metadata editing permits a missing version label and preserves the saved category even when it is absent from configured dropdowns. These changes require API and web rebuilds but no new SQL migration. No production records have been modified by this local change; verify against staging, including deleted links and access restrictions, before relying on it.
+
 ## 2026-12-11 — VP approval, release controls, Dashboard and Recycle Bin
 
 - Final Quality can release a document directly or route it to VP Approval. VP reviewers are assigned per folder and need the VP-stage, Approve, Document Workflow and folder-read permissions. VP approval releases the document; see `docs/UBUNTU_DEPLOYMENT.md` for setup and deployment.

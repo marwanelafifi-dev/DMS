@@ -217,18 +217,28 @@ public class DocumentsController(
             // persisted Evidence Link target so the Evidence folder can show that
             // relationship directly in its list view.
             var displayedDocumentIds = documents.Select(document => document.DocumentId).ToList();
-            var evidenceTargetFileNamesByDocument = (await (
+            var evidenceTargets = await (
                     from link in context.EvidenceLinks.AsNoTracking()
-                    join relatedDocument in context.Documents.AsNoTracking() on link.RelatedDocumentId equals relatedDocument.DocumentId
-                    join version in context.DocumentVersions.AsNoTracking() on relatedDocument.CurrentVersionId equals (Guid?)version.VersionId into currentVersions
+                    join relatedDocument in context.Documents.IgnoreQueryFilters().AsNoTracking() on link.RelatedDocumentId equals relatedDocument.DocumentId
+                    join version in context.DocumentVersions.IgnoreQueryFilters().AsNoTracking() on relatedDocument.CurrentVersionId equals (Guid?)version.VersionId into currentVersions
                     from currentVersion in currentVersions.DefaultIfEmpty()
-                    where displayedDocumentIds.Contains(link.EvidenceDocumentId) && relatedDocument.DeletedAt == null
+                    where displayedDocumentIds.Contains(link.EvidenceDocumentId)
                     select new
                     {
                         link.EvidenceDocumentId,
+                        relatedDocument.DocumentId,
+                        relatedDocument.FolderId,
+                        relatedDocument.DeletedAt,
                         FileName = currentVersion == null ? relatedDocument.Title : currentVersion.FileName
                     })
-                .ToListAsync())
+                .ToListAsync();
+            var visibleEvidenceTargets = new List<(Guid EvidenceDocumentId, string FileName)>();
+            foreach (var target in evidenceTargets)
+            {
+                if (await accessOverrideService.HasDocumentReadAccessAsync(userId, target.DocumentId, target.FolderId))
+                    visibleEvidenceTargets.Add((target.EvidenceDocumentId, target.FileName + (target.DeletedAt.HasValue ? " (in Recycle Bin)" : "")));
+            }
+            var evidenceTargetFileNamesByDocument = visibleEvidenceTargets
                 .GroupBy(item => item.EvidenceDocumentId)
                 .ToDictionary(group => group.Key, group => group.Select(item => item.FileName).Distinct().Order().ToArray());
 

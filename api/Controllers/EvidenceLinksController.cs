@@ -8,22 +8,22 @@ namespace DMS.Api.Controllers;
 
 [ApiController]
 [Route("api/evidence-links")]
-public class EvidenceLinksController(DmsContext context, AccessOverrideService accessOverrideService) : BaseController
+public class EvidenceLinksController(DmsContext context, AccessOverrideService accessOverrideService, AuditService auditService) : BaseController
 {
     [HttpGet("{documentId:guid}")]
     public async Task<ActionResult<object>> Get(Guid documentId)
     {
         var userId = GetCurrentUserId();
         var evidence = await context.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.DocumentId == documentId);
-        if (evidence == null || !await HasFolderReadAccessAsync(context, accessOverrideService, userId, evidence.FolderId)) return Forbid();
+        if (evidence == null || !await accessOverrideService.HasDocumentReadAccessAsync(userId, evidence.DocumentId, evidence.FolderId)) return Forbid();
         var rawLinks = await context.EvidenceLinks.AsNoTracking()
         .Where(link => link.EvidenceDocumentId == documentId)
-        .Join(context.Documents.AsNoTracking(), link => link.RelatedDocumentId, document => document.DocumentId,
-            (link, document) => new { link.EvidenceLinkId, link.ProgrammeYear, link.AuditCycleId, link.OwnerId, document.DocumentId, document.Title, document.FolderId })
+        .Join(context.Documents.IgnoreQueryFilters().AsNoTracking(), link => link.RelatedDocumentId, document => document.DocumentId,
+            (link, document) => new { link.EvidenceLinkId, link.ProgrammeYear, link.AuditCycleId, link.OwnerId, document.DocumentId, document.Title, document.FolderId, document.DeletedAt })
         .ToListAsync();
         var visibleLinks = new List<object>();
         foreach (var link in rawLinks)
-            if (await HasFolderReadAccessAsync(context, accessOverrideService, userId, link.FolderId)) visibleLinks.Add(link);
+            if (await accessOverrideService.HasDocumentReadAccessAsync(userId, link.DocumentId, link.FolderId)) visibleLinks.Add(link);
         return Ok(new { success = true, data = visibleLinks });
     }
 
@@ -34,7 +34,16 @@ public class EvidenceLinksController(DmsContext context, AccessOverrideService a
         var evidence = await context.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.DocumentId == request.EvidenceDocumentId);
         var related = await context.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.DocumentId == request.RelatedDocumentId);
         if (evidence == null || related == null) return BadRequest(new { success = false, error = "Evidence and related document must exist" });
-        if (!await HasFolderReadAccessAsync(context, accessOverrideService, ownerId, evidence.FolderId) || !await HasFolderReadAccessAsync(context, accessOverrideService, ownerId, related.FolderId)) return Forbid();
+        if (!await accessOverrideService.HasDocumentReadAccessAsync(ownerId, evidence.DocumentId, evidence.FolderId) || !await accessOverrideService.HasDocumentReadAccessAsync(ownerId, related.DocumentId, related.FolderId)) return Forbid();
+        var evidenceRole = await GetEffectiveRoleAsync(context, ownerId, evidence.FolderId);
+        var pageRole = await GetPageAccessRoleAsync(context, ownerId);
+        var editBaseline = evidenceRole is FolderRoles.Admin or FolderRoles.Manager || pageRole?.CanEditFiles == true;
+        var mayEdit = await accessOverrideService.ResolveAsync(ownerId, evidence.DocumentId, evidence.FolderId, AccessOverrideActions.FileEdit, editBaseline);
+        // Uploaders can assign the evidence they create even when their role
+        // does not also grant the separate metadata-edit action.
+        var uploadBaseline = await HasRolePermissionAsync(context, evidenceRole, p => p.Upload);
+        var mayUpload = await accessOverrideService.ResolveAsync(ownerId, null, evidence.FolderId, AccessOverrideActions.Write, uploadBaseline);
+        if (!mayEdit && !mayUpload) return Forbid();
         if (evidence.DocumentId == related.DocumentId) return BadRequest(new { success = false, error = "An evidence file cannot link to itself" });
         var folders = await context.Folders.AsNoTracking().Select(f => new { f.FolderId, f.ParentFolderId, f.Name }).ToListAsync();
         var byId = folders.ToDictionary(f => f.FolderId, f => (f.ParentFolderId, f.Name));
@@ -48,8 +57,12 @@ public class EvidenceLinksController(DmsContext context, AccessOverrideService a
         if (cycle == null) return BadRequest(new { success = false, error = request.AuditCycleId.HasValue ? $"The selected {standard} audit cycle is not open" : $"No active {standard} audit cycle is configured" });
         var existing = await context.EvidenceLinks.AnyAsync(l => l.EvidenceDocumentId == request.EvidenceDocumentId && l.RelatedDocumentId == request.RelatedDocumentId && l.AuditCycleId == cycle.AuditCycleId);
         if (existing) return Ok(new { success = true, message = "Link already exists" });
+        if (await context.EvidenceLinks.AnyAsync(l => l.EvidenceDocumentId == request.EvidenceDocumentId && l.RelatedDocumentId == request.RelatedDocumentId && l.ProgrammeYear == cycle.StartDate.Year))
+            return Conflict(new { success = false, error = "These documents are already linked for another audit cycle in the same programme year. Review the existing link before adding another." });
         var link = new DmsEvidenceLink { EvidenceLinkId = Guid.NewGuid(), EvidenceDocumentId = request.EvidenceDocumentId, RelatedDocumentId = request.RelatedDocumentId, ProgrammeYear = cycle.StartDate.Year, AuditCycleId = cycle.AuditCycleId, OwnerId = ownerId, CreatedAt = DateTime.UtcNow };
-        context.EvidenceLinks.Add(link); await context.SaveChangesAsync();
+        context.EvidenceLinks.Add(link);
+        auditService.StageEntry(ownerId, "EVIDENCE_LINK_CREATED", new { link.EvidenceLinkId, link.EvidenceDocumentId, link.RelatedDocumentId, link.AuditCycleId });
+        await context.SaveChangesAsync();
         return Ok(new { success = true, data = link });
     }
 
@@ -59,11 +72,15 @@ public class EvidenceLinksController(DmsContext context, AccessOverrideService a
         var userId = GetCurrentUserId();
         var link = await context.EvidenceLinks.FirstOrDefaultAsync(l => l.EvidenceLinkId == evidenceLinkId);
         if (link == null) return NotFound();
-        var folders = await context.Documents.AsNoTracking().Where(d => d.DocumentId == link.EvidenceDocumentId || d.DocumentId == link.RelatedDocumentId).Select(d => d.FolderId).ToListAsync();
-        if (folders.Count != 2 || !await HasFolderReadAccessAsync(context, accessOverrideService, userId, folders[0]) || !await HasFolderReadAccessAsync(context, accessOverrideService, userId, folders[1])) return Forbid();
-        var evidenceRole = await GetEffectiveRoleAsync(context, userId, folders[0]);
-        if (evidenceRole is not (FolderRoles.Writer or FolderRoles.Manager or FolderRoles.Admin)) return Forbid();
+        var evidence = await context.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.DocumentId == link.EvidenceDocumentId);
+        var related = await context.Documents.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.DocumentId == link.RelatedDocumentId);
+        if (evidence == null || related == null || !await accessOverrideService.HasDocumentReadAccessAsync(userId, evidence.DocumentId, evidence.FolderId) || !await accessOverrideService.HasDocumentReadAccessAsync(userId, related.DocumentId, related.FolderId)) return Forbid();
+        var evidenceRole = await GetEffectiveRoleAsync(context, userId, evidence.FolderId);
+        var pageRole = await GetPageAccessRoleAsync(context, userId);
+        var editBaseline = evidenceRole is FolderRoles.Admin or FolderRoles.Manager || pageRole?.CanEditFiles == true;
+        if (!await accessOverrideService.ResolveAsync(userId, evidence.DocumentId, evidence.FolderId, AccessOverrideActions.FileEdit, editBaseline)) return Forbid();
         context.EvidenceLinks.Remove(link);
+        auditService.StageEntry(userId, "EVIDENCE_LINK_REMOVED", new { link.EvidenceLinkId, link.EvidenceDocumentId, link.RelatedDocumentId, link.AuditCycleId });
         await context.SaveChangesAsync();
         return Ok(new { success = true, data = new { evidenceLinkId } });
     }

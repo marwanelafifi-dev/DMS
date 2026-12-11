@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '../../utils/api';
@@ -54,5 +54,16 @@ describe('EditDocumentModal draft recovery', () => {
 
     render(<EditDocumentModal documentId="document-1" fileName="Procedure.docx" onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(await screen.findByDisplayValue('Initial description')).toBeInTheDocument();
+  });
+
+  it('allows evidence without a version label to retain its saved category', async () => {
+    vi.mocked(apiClient.getDocument).mockResolvedValue({ success: true, data: { documentId: 'evidence', folderId: 'folder-1', fileName: 'Evidence.xlsx', description: 'Evidence', category: 'Evidence', department: 'Quality', ownerId: 'owner-1', tags: [] } });
+    vi.spyOn(apiClient, 'updateDocument').mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<EditDocumentModal documentId="evidence" fileName="Evidence.xlsx" isEvidenceFolder onClose={vi.fn()} onSaved={vi.fn()} />);
+    const save = screen.getByRole('button', { name: 'Save Changes' });
+    await waitFor(() => expect(save).toBeEnabled());
+    await user.click(save);
+    expect(apiClient.updateDocument).toHaveBeenCalledWith('evidence', expect.objectContaining({ category: 'Evidence', versionLabel: undefined }));
   });
 });

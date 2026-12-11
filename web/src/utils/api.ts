@@ -1320,6 +1320,11 @@ class APIClient {
     return data;
   }
 
+  async getRecycleBinEvidence(id: string) {
+    const { data } = await this.client.get<ApiResponse>(`/recycle-bin/documents/${id}/evidence`);
+    return data;
+  }
+
   async restoreRecycleBinItem(type: 'file' | 'folder', id: string) {
     const resource = type === 'file' ? 'documents' : 'folders';
     const { data } = await this.client.post<ApiResponse>(`/recycle-bin/${resource}/${id}/restore`, {});

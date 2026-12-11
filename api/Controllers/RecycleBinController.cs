@@ -58,6 +58,23 @@ public class RecycleBinController(
         return Ok(new { success = true, message = "Folder tree restored" });
     }
 
+    [HttpGet("documents/{id:guid}/evidence")]
+    public async Task<ActionResult<object>> GetReferencingEvidence(Guid id)
+    {
+        var userId = GetCurrentUserId();
+        if (!await IsFullAccessAsync(userId)) return StatusCode(403, new { success = false, error = "Full Access is required" });
+        if (!await context.Documents.IgnoreQueryFilters().AnyAsync(d => d.DocumentId == id && d.DeletedAt != null))
+            return NotFound(new { success = false, error = "Deleted document not found" });
+        var data = await (from link in context.EvidenceLinks.AsNoTracking()
+            join evidence in context.Documents.IgnoreQueryFilters().AsNoTracking() on link.EvidenceDocumentId equals evidence.DocumentId
+            join cycle in context.AuditCycles.AsNoTracking() on link.AuditCycleId equals (Guid?)cycle.AuditCycleId into cycles
+            from cycle in cycles.DefaultIfEmpty()
+            where link.RelatedDocumentId == id
+            orderby evidence.Title
+            select new { evidence.DocumentId, evidence.Title, evidence.FolderId, evidence.DeletedAt, link.EvidenceLinkId, cycleName = cycle == null ? null : cycle.Name, link.ProgrammeYear }).ToListAsync();
+        return Ok(new { success = true, data });
+    }
+
     [HttpPost("documents/{id}/restore")]
     public async Task<ActionResult<object>> RestoreDocument(Guid id)
     {
@@ -114,15 +131,20 @@ public class RecycleBinController(
         // A surviving evidence record may depend on one of these documents or
         // versions. Keep that relationship intact and explain why the purge
         // cannot proceed instead of silently deleting another record's history.
-        var dependentDocumentIds = await context.EvidenceLinks.AsNoTracking()
-            .Where(l => documentIds.Contains(l.RelatedDocumentId) && !documentIds.Contains(l.EvidenceDocumentId)).Select(l => l.RelatedDocumentId).Distinct().ToListAsync();
+        var dependentLinks = await (from link in context.EvidenceLinks.AsNoTracking()
+            join evidence in context.Documents.IgnoreQueryFilters().AsNoTracking() on link.EvidenceDocumentId equals evidence.DocumentId
+            where documentIds.Contains(link.RelatedDocumentId) && !documentIds.Contains(link.EvidenceDocumentId)
+            select new { link.RelatedDocumentId, evidence.Title, evidence.DeletedAt }).ToListAsync();
+        var dependentDocumentIds = dependentLinks.Select(l => l.RelatedDocumentId).ToHashSet();
         var dependentVersion = await context.EvidenceVersionCycleAssignments.AsNoTracking()
             .AnyAsync(a => versionIds.Contains(a.VersionId) && !documentIds.Contains(a.DocumentId));
         if (dependentDocumentIds.Count > 0 || dependentVersion)
         {
             var names = string.Join(", ", documentsToDelete.Where(d => dependentDocumentIds.Contains(d.DocumentId)).Select(d => d.Title).Distinct().Take(3));
             var detail = names.Length > 0 ? $" ({names})" : "";
-            return Conflict(new { success = false, error = $"A selected document{detail} is referenced by evidence outside this selection. Restore it or review its evidence links before permanently deleting it. No items were deleted." });
+            var evidenceNames = string.Join(", ", dependentLinks.Select(l => l.Title + (l.DeletedAt.HasValue ? " (in Recycle Bin)" : "")).Distinct().Take(5));
+            var references = evidenceNames.Length > 0 ? $" Referencing evidence: {evidenceNames}." : "";
+            return Conflict(new { success = false, error = $"A selected document{detail} is referenced by evidence outside this selection.{references} Restore it or review its evidence links before permanently deleting it. No items were deleted." });
         }
 
         // Folder cascades must never remove a document or child folder that was

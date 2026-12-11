@@ -11,6 +11,7 @@ const inputClass = 'w-full rounded border border-gray-300 px-3 py-2 text-sm dark
 interface EditDocumentModalProps {
   documentId: string;
   fileName: string;
+  isEvidenceFolder?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -25,7 +26,7 @@ function splitFileName(name: string): { base: string; extension: string } {
   return { base: name.slice(0, lastDot), extension: name.slice(lastDot) };
 }
 
-export function EditDocumentModal({ documentId, fileName: initialFileName, onClose, onSaved }: EditDocumentModalProps) {
+export function EditDocumentModal({ documentId, fileName: initialFileName, isEvidenceFolder = false, onClose, onSaved }: EditDocumentModalProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [hasInitializedForm, setHasInitializedForm] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -43,6 +44,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, onClo
   const [ownerId, setOwnerId] = useState('');
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
   const [departmentOptions, setDepartmentOptions] = useState<string[]>([]);
+  const [isEvidence, setIsEvidence] = useState(isEvidenceFolder);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +61,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, onClo
         if (cancelled) return;
         if (!docRes.success) throw new Error(docRes.error);
         const doc = docRes.data;
+        setIsEvidence(isEvidenceFolder || String(doc.category || '').toLowerCase() === 'evidence');
         const storedDraft = readDocumentEditDraft(documentId);
         const { base, extension } = splitFileName(doc.fileName || initialFileName);
         setFileNameBase(storedDraft?.fileNameBase ?? base);
@@ -69,8 +72,8 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, onClo
         setDepartment(storedDraft?.department ?? doc.department ?? '');
         setOwnerId(storedDraft?.ownerId ?? doc.ownerId ?? '');
         setUsers(usersRes.data || []);
-        setCategoryOptions((categoryRes.data || []).map((i: { label: string }) => i.label));
-        setDepartmentOptions((departmentRes.data || []).map((i: { label: string }) => i.label));
+        setCategoryOptions([...new Set<string>([...(categoryRes.data || []).map((i: { label: string }) => i.label), ...(doc.category ? [doc.category] : []), ...(storedDraft?.category ? [storedDraft.category] : [])])]);
+        setDepartmentOptions([...new Set<string>([...(departmentRes.data || []).map((i: { label: string }) => i.label), ...(doc.department ? [doc.department] : []), ...(storedDraft?.department ? [storedDraft.department] : [])])]);
         setTags(storedDraft?.tags ?? doc.tags ?? []);
         if (doc.folderId) {
           const permissionsRes = await apiClient.getMyEffectivePermissions(doc.folderId, documentId);
@@ -88,7 +91,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, onClo
       }
     })();
     return () => { cancelled = true; };
-  }, [documentId]);
+  }, [documentId, isEvidenceFolder]);
 
   useEffect(() => {
     if (!hasInitializedForm) return;
@@ -120,7 +123,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, onClo
   const isFormValid = Boolean(
     fileNameBase.trim()
     && description.trim()
-    && versionLabel.trim()
+    && (isEvidence || versionLabel.trim())
     && category
     && department
     && ownerId,
@@ -146,7 +149,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, onClo
         department,
         category,
         ownerId,
-        versionLabel,
+        versionLabel: versionLabel.trim() || undefined,
       });
       if (!res.success) throw new Error(res.error);
       onSaved();
@@ -193,7 +196,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, onClo
               <Field label="Tags">
                 <TagSelector value={tags} onChange={setTags} />
               </Field>
-              <Field label="Version" required>
+              <Field label="Version" required={!isEvidence}>
                 <input value={versionLabel} onChange={(e) => setVersionLabel(e.target.value)} placeholder="e.g. v1.0, Rev A" className={inputClass} />
               </Field>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
