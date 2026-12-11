@@ -140,6 +140,19 @@ public class AccessOverrideService(DmsContext context)
             && await context.Folders.AsNoTracking().AnyAsync(f => f.FolderId == governingFolderId.Value && f.OwnerId == userId);
         var ownerFloor = isOwner && !OwnerExcludedActions.Contains(action);
 
+        if (governingFolderId.HasValue && !isOwner && ManagerFolderAccessRules.AppliesTo(action))
+        {
+            var isManager = await context.FolderManagers.AsNoTracking().AnyAsync(m => m.FolderId == governingFolderId.Value && m.UserId == userId);
+            if (isManager)
+            {
+                var strongerAccess = await HasAssignedFolderVpAsync(context, user, governingFolderId)
+                    || await context.FolderPermissions.AsNoTracking().AnyAsync(p => p.FolderId == governingFolderId.Value && p.UserId == userId && p.Role == FolderRoles.Admin);
+                var decision = ManagerFolderAccessRules.Decide(action, true, strongerAccess);
+                if (decision == ManagerFolderDecision.Deny) return false;
+                if (decision == ManagerFolderDecision.Allow) roleAllows = true;
+            }
+        }
+
         var guaranteedFloor = (roleAllows && (pageAccessRole?.CanReadAllFolders == true || pageAccessRole?.CanReadWriteAllFolders == true))
             || ownerFloor;
 

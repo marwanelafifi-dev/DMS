@@ -552,6 +552,19 @@ public class FoldersController(DmsContext context, AuditService auditService, Ac
             var previousVpIds = await context.FolderVps.Where(v => v.FolderId == id).Select(v => v.UserId).ToListAsync();
             var currentUserId = GetCurrentUserId();
 
+            // Manager and VP assignments also change folder access. Editing
+            // the folder description alone must not authorize that change.
+            var assignmentsChanged = (req.ManagerIds != null && !previousManagerIds.ToHashSet().SetEquals(req.ManagerIds))
+                || (req.VpIds != null && !previousVpIds.ToHashSet().SetEquals(req.VpIds));
+            if (assignmentsChanged)
+            {
+                var role = await GetEffectiveRoleAsync(context, currentUserId, id);
+                var pageRole = await GetPageAccessRoleAsync(context, currentUserId);
+                var baseline = role == FolderRoles.Admin || pageRole?.CanManageFolderPermissions == true;
+                if (!await accessOverrideService.ResolveAsync(currentUserId, null, id, AccessOverrideActions.ManagePermissions, baseline))
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You don't have permission to change folder reviewer assignments" });
+            }
+
             if (req.OwnerId.HasValue && req.OwnerId.Value != folder.OwnerId)
             {
                 var pageAccessRole = await GetPageAccessRoleAsync(context, currentUserId);

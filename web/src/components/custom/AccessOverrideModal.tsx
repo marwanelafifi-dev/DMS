@@ -246,7 +246,7 @@ export function AccessOverrideModal({ scope, resourceName, resourceKind, ownerNa
           {resourceKind === 'folder' && !isLoading && (
             managerNames.length > 0 ? (
               <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-800 dark:border-indigo-800 dark:bg-indigo-900/20 dark:text-indigo-300">
-                <span className="font-semibold">Assigned Manager(s): {managerNames.join(', ')}</span> — selected for this folder's Manager Review stage. Their folder access is synchronized automatically and does not need a separate override entry below.
+                <span className="font-semibold">Assigned Manager(s): {managerNames.join(', ')}</span> — receive file and folder metadata access automatically. Folder deletion, folder moves and permission management require stronger access.
               </div>
             ) : (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300">

@@ -40,6 +40,15 @@ download and delete remain available. Review any previously submitted legacy
 documents without a workflow record separately; migration 144 does not create
 approval records or infer missing decisions.
 
+Assigned folder managers automatically receive access to view, download,
+upload, update and delete files, and edit folder metadata. They cannot delete
+or move that folder, manage its folder/file permissions or change reviewer
+assignments unless they also have stronger access such as folder ownership,
+an Admin grant, an assigned VP role or Full Access. Folder ownership transfer
+continues to require Full Access. Explicit deny overrides can still restrict
+the automatically allowed actions. These rules apply to existing assignments
+after the API update and need no additional migration.
+
 ### Recycle Bin verification
 
 The purge change has not yet been verified against the affected PostgreSQL

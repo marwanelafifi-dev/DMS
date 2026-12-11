@@ -17,7 +17,7 @@ describe('EditFolderModal manager selection', () => {
     ] });
     vi.spyOn(apiClient, 'getDropdownList').mockResolvedValue({ success: true, data: [] });
     vi.spyOn(apiClient, 'getFolder').mockResolvedValue({ success: true, data: { folderId, managerIds: [] } });
-    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: { canChangeFolderOwner: true } });
+    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: { canChangeFolderOwner: true, managePermissions: true } });
     vi.spyOn(apiClient, 'updateFolderMetadata').mockResolvedValue({ success: true, data: {} });
   });
 
@@ -44,7 +44,7 @@ describe('folder VP assignments', () => {
     ] } as any);
     vi.spyOn(apiClient, 'getDropdownList').mockResolvedValue({ success: true, data: [] } as any);
     vi.spyOn(apiClient, 'getFolder').mockResolvedValue({ success: true, data: { managerIds: [], vpIds: ['vp1'] } } as any);
-    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: {} } as any);
+    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: { managePermissions: true } } as any);
     const save = vi.spyOn(apiClient, 'updateFolderMetadata').mockResolvedValue({ success: true } as any);
     render(<EditFolderModal folderId="folder-1" folderName="Procedures" onClose={vi.fn()} onSaved={vi.fn()} />);
     const user = userEvent.setup();
@@ -60,7 +60,7 @@ describe('folder VP assignments', () => {
     vi.spyOn(apiClient, 'getUsers').mockResolvedValue({ success: true, data: [] } as any);
     vi.spyOn(apiClient, 'getDropdownList').mockResolvedValue({ success: true, data: [] } as any);
     vi.spyOn(apiClient, 'getFolder').mockRejectedValue(new Error('unavailable'));
-    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: {} } as any);
+    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: { managePermissions: true } } as any);
     render(<EditFolderModal folderId="folder-1" folderName="Procedures" onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(await screen.findByText('Could not load folder settings. Close this window and try again.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
@@ -75,7 +75,7 @@ describe('folder VP assignments', () => {
     ] } as any);
     vi.spyOn(apiClient, 'getDropdownList').mockResolvedValue({ success: true, data: [] } as any);
     vi.spyOn(apiClient, 'getFolder').mockResolvedValue({ success: true, data: { managerIds: [], vpIds: ['previous'] } } as any);
-    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: {} } as any);
+    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: { managePermissions: true } } as any);
     const save = vi.spyOn(apiClient, 'updateFolderMetadata').mockResolvedValue({ success: true } as any);
     render(<EditFolderModal folderId="folder-1" folderName="Procedures" onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(await screen.findByRole('checkbox', { name: 'Active VP (VP)' })).not.toBeChecked();
@@ -87,5 +87,22 @@ describe('folder VP assignments', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Active VP (VP)' }));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith('folder-1', expect.objectContaining({ vpIds: ['vp1'] })));
+  });
+
+  it('lets users edit folder metadata without changing reviewer assignments', async () => {
+    vi.spyOn(apiClient, 'getUsers').mockResolvedValue({ success: true, data: [
+      { userId: 'manager', fullName: 'Manager User', role: 'Manager', isActive: true },
+      { userId: 'vp', fullName: 'VP User', role: 'VP', isActive: true },
+    ] } as any);
+    vi.spyOn(apiClient, 'getDropdownList').mockResolvedValue({ success: true, data: [] } as any);
+    vi.spyOn(apiClient, 'getFolder').mockResolvedValue({ success: true, data: { managerIds: ['manager'], vpIds: ['vp'] } } as any);
+    vi.spyOn(apiClient, 'getMyEffectivePermissions').mockResolvedValue({ success: true, data: { managePermissions: false } } as any);
+    const save = vi.spyOn(apiClient, 'updateFolderMetadata').mockResolvedValue({ success: true } as any);
+    render(<EditFolderModal folderId="folder-1" folderName="Procedures" onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByRole('checkbox', { name: 'Manager User' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'VP User (VP)' })).toBeDisabled();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('folder-1', expect.objectContaining({ managerIds: ['manager'], vpIds: ['vp'] })));
   });
 });

@@ -30,6 +30,7 @@ export function EditFolderModal({
   const [tags, setTags] = useState<string[]>(initialTags ?? []);
   const [ownerId, setOwnerId] = useState(initialOwnerId ?? '');
   const [canChangeOwner, setCanChangeOwner] = useState(false);
+  const [canManageAssignments, setCanManageAssignments] = useState(false);
   const [managerIds, setManagerIds] = useState<string[]>([]);
   const [managerSearch, setManagerSearch] = useState('');
   const [vpIds, setVpIds] = useState<string[]>([]);
@@ -71,6 +72,7 @@ export function EditFolderModal({
         setVpIds(folderRes.data?.vpIds || []);
         setFolderLoaded(true);
         setCanChangeOwner(permissionsRes.data?.canChangeFolderOwner === true);
+        setCanManageAssignments(permissionsRes.data?.managePermissions === true);
       } catch {
         setError('Could not load folder settings. Close this window and try again.');
         // Non-fatal — Department/Owner dropdowns just stay empty; Description/
@@ -145,7 +147,7 @@ export function EditFolderModal({
             )}
           </Field>
           <Field label="Manager(s)">
-            <div className="rounded border border-gray-300 p-2 dark:border-slate-600">
+            <fieldset disabled={!canManageAssignments || isSaving} className="rounded border border-gray-300 p-2 disabled:opacity-70 dark:border-slate-600">
               {selectedManagers.length > 0 && (
                 <div className="mb-2 rounded-md border border-blue-200 bg-blue-50 p-2 dark:border-blue-900 dark:bg-blue-900/20">
                   <p className="mb-1.5 text-xs font-medium text-blue-900 dark:text-blue-200">Selected ({selectedManagers.length})</p>
@@ -188,11 +190,12 @@ export function EditFolderModal({
                     </label>
                   ))}
               </div>
-              <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">Select one or more users with the Manager or Full Access role. The folder owner can also be selected as a manager.</p>
-            </div>
+              <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">Assigned managers can view, download, upload, update and delete files, and edit folder metadata. Deleting or moving the folder and managing permissions require stronger access. The folder owner can also be selected as a manager.</p>
+            </fieldset>
+            {!canManageAssignments && <p className="mt-1 text-xs text-gray-500">Changing reviewer assignments requires permission to manage this folder's permissions.</p>}
           </Field>
           <Field label="VP reviewer(s)">
-            <div className="rounded border border-gray-300 p-2 dark:border-slate-600">
+            <fieldset disabled={!canManageAssignments || isSaving} className="rounded border border-gray-300 p-2 disabled:opacity-70 dark:border-slate-600">
               <p className="mb-2 text-xs text-gray-600 dark:text-slate-300">Select active users with the VP role. Assigned VPs automatically receive folder administrator access to this folder and its files. Their role also needs Document Workflow, VP Approval and Approve permissions.</p>
               <input value={vpSearch} onChange={(e) => setVpSearch(e.target.value)} className={inputClass} placeholder="Search VP reviewers..." aria-label="Search VP reviewers" />
               <div className="mt-2 max-h-40 space-y-1 overflow-y-auto">
@@ -205,7 +208,7 @@ export function EditFolderModal({
                 {eligibleVps.length === 0 && <p className="px-2 py-2 text-xs text-gray-500">No matching VP users. Assign the VP role to an active user first.</p>}
               </div>
               <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">{vpIds.length} selected. Assignments apply to this folder only.</p>
-            </div>
+            </fieldset>
           </Field>
         </div>
 

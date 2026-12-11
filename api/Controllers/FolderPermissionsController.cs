@@ -9,8 +9,15 @@ namespace DMS.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class FolderPermissionsController(DmsContext context, AuditService auditService, ILogger<FolderPermissionsController> logger) : BaseController
+public class FolderPermissionsController(DmsContext context, AuditService auditService, AccessOverrideService accessOverrideService, ILogger<FolderPermissionsController> logger) : BaseController
 {
+    private async Task<bool> CanManageAsync(Guid userId, Guid folderId)
+    {
+        var role = await GetEffectiveRoleAsync(context, userId, folderId);
+        var pageRole = await GetPageAccessRoleAsync(context, userId);
+        var baseline = role == FolderRoles.Admin || pageRole?.CanManageFolderPermissions == true;
+        return await accessOverrideService.ResolveAsync(userId, null, folderId, AccessOverrideActions.ManagePermissions, baseline);
+    }
     // GET /api/folderpermissions/folder/{folderId} — folder permissions
     [HttpGet("folder/{folderId}")]
     public async Task<ActionResult<object>> GetFolderPermissions(Guid folderId)
@@ -90,6 +97,9 @@ public class FolderPermissionsController(DmsContext context, AuditService auditS
             if (folder == null)
                 return NotFound(new { success = false, error = "Folder not found" });
 
+            if (!await CanManageAsync(grantedBy, req.FolderId))
+                return StatusCode(403, new { success = false, error = "You don't have permission to manage this folder's permissions" });
+
             var user = await context.Users.FirstOrDefaultAsync(u => u.UserId == req.UserId && u.IsActive);
             if (user == null)
                 return NotFound(new { success = false, error = "User not found or disabled" });
@@ -156,6 +166,9 @@ public class FolderPermissionsController(DmsContext context, AuditService auditS
 
             if (permission == null)
                 return NotFound(new { success = false, error = "Permission not found" });
+
+            if (!await CanManageAsync(revokedBy, permission.FolderId))
+                return StatusCode(403, new { success = false, error = "You don't have permission to manage this folder's permissions" });
 
             var user = await context.Users.FirstOrDefaultAsync(u => u.UserId == permission.UserId);
 

@@ -1,5 +1,10 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-11 — Assigned manager folder permissions
+
+- Assigned folder managers automatically receive view/download/upload/update and delete-file access and can edit file and folder metadata. In that assigned folder they are denied folder deletion/move and managing folder/file permissions, including changing Manager or VP assignments. Folder ownership transfer remains Full Access-only. Automatic allows are still subject to explicit deny overrides.
+- The restrictions do not remove stronger independent access: folder owners, assigned VPs, users with an independent folder Admin grant and Full Access users retain their stronger access. Changing the reviewer lists requires folder-permission management; editing other folder metadata does not. Legacy folder-permission grant/revoke endpoints now enforce the same manage permission check. No migration is required. The local policy/UI tests are not a PostgreSQL integration test.
+
 ## 2026-12-11 — Automatic folder access for assigned VPs
 
 - At the user's explicit request, an active user with the VP role who is assigned as a folder VP now receives the folder's Admin-level permission baseline automatically, including its direct documents. The grant is evaluated from the current assignment, so removing the assignment or VP role removes this automatic access without changing independently granted permissions. Explicit deny overrides still apply. The assignment does not grant access to parent, sibling or existing child folders, or global Full Access capabilities. Existing folder VP assignments take effect after the API update; no migration is required.
