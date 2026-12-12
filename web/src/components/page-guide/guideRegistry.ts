@@ -290,7 +290,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'document-workflow',
-    version: 1,
+    version: 2,
     title: 'Document Workflow Guide',
     matches: (pathname) => pathname === '/approvals',
     requiredAccess: 'canViewApprovals',
@@ -300,7 +300,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'About Document Workflow',
         paragraphs: [
           'The Document Workflow page is used to review and follow controlled documents as they move through the applicable approval stages.',
-          'The documented workflow contains three stages: QA Review — Stage 1, Manager Review — Stage 2, and Final Release — Stage 3. Selecting an available stage opens its current review queue.',
+          'The workflow has four stages: QA Review (Stage 1), Manager Review (Stage 2), Final Quality (Stage 3), and VP Approval (Stage 4). VP Approval is used when Final Quality routes a document to the VP.',
           'The stages and actions available to you depend on assigned access.',
         ],
       },
@@ -308,7 +308,7 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'workflow-path',
         title: 'Workflow path',
         paragraphs: [
-          'The normal documented path is QA Review → Manager Review → Final Release.',
+          'The path is QA Review → Manager Review → Final Quality. At Final Quality, an authorized reviewer can release the document directly or route it to VP Approval. A document routed to VP Approval is released when an assigned VP reviewer approves it.',
           'A document may leave this normal path temporarily when correction is requested. After correction and resubmission, it returns to the stage that requested the correction.',
         ],
       },
@@ -341,23 +341,37 @@ export const guideRegistry: GuideDefinition[] = [
           'At Manager Review, authorized users review the document.',
         ],
         bullets: [
-          'Approve advances the document to Final Release.',
+          'Approve advances the document to Final Quality.',
           'Reject with a correction task returns the document for correction and creates an associated task.',
-          'Reject — Fix It Myself allows the reviewer to upload a corrected file directly; the document then proceeds to Final Release.',
+          'Reject — Fix It Myself allows the reviewer to upload a corrected file directly; the document then proceeds to Final Quality.',
         ],
         when: (access) => access.canViewManagerStage,
       },
       {
         id: 'final-release-stage',
-        title: 'Final Review / Final Release — Stage 3',
+        title: 'Final Quality — Stage 3',
         paragraphs: [
-          'At Final Release, authorized Quality-stage users perform the final review.',
+          'At Final Quality, authorized reviewers choose whether to release the document or route it for VP Approval.',
         ],
         bullets: [
-          'Release the document.',
-          'Request correction. The document returns for correction and, after resubmission, returns to Final Release.',
+          'Release releases the document without VP Approval.',
+          'Route to VP Approval, then Send to VP Approval, sends the document to the assigned VP reviewers. Routing requires an eligible active VP reviewer assigned to the folder.',
+          'Reject — Assign Correction Task requests a correction. After resubmission, the document returns to Final Quality.',
         ],
         when: (access) => access.canViewFinalReleaseStage,
+      },
+      {
+        id: 'vp-approval-stage',
+        title: 'VP Approval — Stage 4',
+        paragraphs: [
+          'This queue contains documents that Final Quality has routed to VP Approval. Only an assigned VP reviewer with the required workflow permissions can make a decision.',
+          'Full Access users can monitor the queue. A Full Access user who is also assigned as a VP reviewer can make a decision when their workflow permissions allow it.',
+        ],
+        bullets: [
+          'Approve & Release approves and releases the document.',
+          'Request Correction creates a correction task. After resubmission, the document returns to VP Approval.',
+        ],
+        when: (access) => access.canViewVpApprovalStage,
       },
       {
         id: 'correction-requested',
@@ -375,14 +389,14 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'tracking-workflow-status',
         title: 'Tracking workflow status',
         paragraphs: [
-          'The Document Library Status column can show workflow states such as Draft, QA Review, Manager Review, Correction Needed, Final Review, and Released.',
-          'Final Review in Document Library corresponds to the Final Release stage in Document Workflow.',
+          'The Document Library Status column can show workflow states such as Draft, QA Review, Manager Review, Correction Needed, Final Review, VP Approval, and Released.',
+          'Final Review in Document Library corresponds to Final Quality (Stage 3) in Document Workflow.',
           'You can also follow information relevant to you through Dashboard areas such as My Submitted Documents, My Tasks, and Awaiting My Approval where applicable.',
         ],
         when: () => true,
       },
     ],
-    keywords: ['workflow', 'QA Review', 'Manager Review', 'Final Release', 'approval', 'correction'],
+    keywords: ['workflow', 'QA Review', 'Manager Review', 'Final Quality', 'VP Approval', 'approval', 'correction'],
     enabled: true,
   },
   {

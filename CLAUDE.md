@@ -1,5 +1,9 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-12 — Document Workflow guide correction
+
+- Corrected the existing Document Workflow guide to explain Final Quality's direct release or VP routing decision and the optional VP Approval stage. The guide now uses the workflow tab names, describes assigned VP decisions and Full Access monitoring, and labels the corresponding Document Library statuses. Guide version 2 shows the Updated indicator to existing readers. This is a web-only wording update with no migration; the wider guide enhancement remains at the Reminders review checkpoint.
+
 ## 2026-12-12 — Page Guide: Reminders review stage
 
 - Extended the shared Page Guide with in-memory page snapshots, role and configured support information, context-aware sections, reversible view fixes, keyboard help, and accessible control highlights. Guide content and highlighting load on demand. First-time visitors still see the guide automatically; existing readers see an Updated indicator for a new version. The access-denied guide exposes only the page name and support contact.
