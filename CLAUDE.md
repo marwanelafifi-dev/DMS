@@ -1,5 +1,9 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-12 — Priority Page Guide corrections
+
+- Corrected the existing Dashboard, Document Library, Document Workflow, Tasks, PCAR, Search, Roles, and Database guides. The text now reflects cross-folder metadata search, VP status and workflow permissions, correction tasks and open-task blocking, Historical PCAR access/import/promotion, database-only versus full recovery backups, and the configured backup time zone. Updated guide versions show the Updated dot to existing readers. These are web-only guide changes; no API or database migration is required. The remaining guide enhancements and separately requested Reminders fixes are still pending.
+
 ## 2026-12-12 — Document Workflow guide correction
 
 - Corrected the existing Document Workflow guide to explain Final Quality's direct release or VP routing decision and the optional VP Approval stage. The guide now uses the workflow tab names, describes assigned VP decisions and Full Access monitoring, and labels the corresponding Document Library statuses. Guide version 2 shows the Updated indicator to existing readers. This is a web-only wording update with no migration; the wider guide enhancement remains at the Reminders review checkpoint.

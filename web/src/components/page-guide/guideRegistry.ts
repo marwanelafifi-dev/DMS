@@ -32,7 +32,7 @@ export interface GuideDefinition {
 export const guideRegistry: GuideDefinition[] = [
   {
     key: 'dashboard',
-    version: 3,
+    version: 4,
     title: 'Dashboard Guide',
     matches: (pathname) => pathname === '/',
     requiredAccess: 'canViewDashboard',
@@ -52,7 +52,7 @@ export const guideRegistry: GuideDefinition[] = [
         bullets: [
           'My Open Tasks: Shows tasks currently assigned to you.',
           'My Overdue Tasks: Shows assigned tasks that have passed their due date.',
-          'Awaiting My Approval: Shows items waiting for your review when you have approval responsibilities.',
+          'Awaiting My Approval: Shows QA, Manager, Final Quality and assigned VP Approval items for the stages you can access. VP items that you can only monitor are not counted. An item can still be blocked by an open linked task.',
           'My Submitted Documents: Shows documents submitted by you.',
           'My Checked-Out Docs: Shows documents currently checked out by you.',
         ],
@@ -124,7 +124,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'Quality review',
         bullets: [
           'QA Review',
-          'Final Review / Final Release',
+          'Final Quality (Stage 3)',
         ],
         when: (access) => access.canViewQaStage && access.canViewFinalReleaseStage,
       },
@@ -140,9 +140,17 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'quality-review-final-only',
         title: 'Quality review',
         bullets: [
-          'Final Review / Final Release',
+          'Final Quality (Stage 3)',
         ],
         when: (access) => access.canViewFinalReleaseStage && !access.canViewQaStage,
+      },
+      {
+        id: 'vp-review',
+        title: 'VP Approval',
+        paragraphs: [
+          'When your role has Can Approve and VP Approval access, Awaiting My Approval includes documents assigned to you for a VP decision. Documents you can only monitor are not included in your personal approval count.',
+        ],
+        when: (access) => access.canViewVpApprovalStage,
       },
     ],
     keywords: ['dashboard', 'overview', 'tasks', 'documents', 'approvals', 'announcements', 'calendar', 'AI assistant'],
@@ -150,7 +158,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'documents',
-    version: 2,
+    version: 3,
     title: 'Document Library Guide',
     matches: (pathname) => pathname === '/documents',
     requiredAccess: 'canViewDocumentLibrary',
@@ -179,13 +187,14 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'searching-filtering',
         title: 'Searching and filtering',
         paragraphs: [
-          'Document Library search works within the current library view. It can narrow visible folders and documents using information such as name, extension, owner, and tags.',
+          'When you enter search text in the normal Document Library view, matching documents and folders are searched across the folders you can access. Results from other folders show their path. My Submissions remains scoped to documents you submitted.',
+          'Search matches document information such as name, extension, folder, department, owner, tags, description, tracking code and status.',
           'This is different from the global OCR search in the top Navbar.',
         ],
         bullets: [
           'Status filter',
           'Tag filter',
-          'Status options: All statuses, Draft, QA Review, Manager Review, Correction Needed, Final Review, and Released.',
+          'Status options: All statuses, Draft, QA Review, Manager Review, Correction Needed, Final Review, VP Approval, and Released.',
         ],
       },
       {
@@ -290,7 +299,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'document-workflow',
-    version: 2,
+    version: 3,
     title: 'Document Workflow Guide',
     matches: (pathname) => pathname === '/approvals',
     requiredAccess: 'canViewApprovals',
@@ -302,6 +311,7 @@ export const guideRegistry: GuideDefinition[] = [
           'The Document Workflow page is used to review and follow controlled documents as they move through the applicable approval stages.',
           'The workflow has four stages: QA Review (Stage 1), Manager Review (Stage 2), Final Quality (Stage 3), and VP Approval (Stage 4). VP Approval is used when Final Quality routes a document to the VP.',
           'The stages and actions available to you depend on assigned access.',
+          'Stage visibility and the Can Approve or Can Reject permissions are separate. You also need access to the document’s folder. Manager Review decisions require you to be the folder owner or an assigned manager; VP decisions require you to be an assigned VP reviewer.',
         ],
       },
       {
@@ -330,7 +340,8 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'document-id-resolution',
         title: 'Document ID resolution',
         paragraphs: [
-          'Document ID resolution may be required during QA Review.',
+          'QA cannot confirm acceptance until the document has a Document ID. Keep the existing ID or enter a correction and select Save or Save Correction.',
+          'If there is no ID, Generate from System first tries to find one in the file and generates one if needed. Changing or generating the ID requires Resolve Document ID permission.',
         ],
         when: (access) => access.canViewQaStage && access.canResolveDocumentId,
       },
@@ -338,7 +349,7 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'manager-review-stage',
         title: 'Manager Review — Stage 2',
         paragraphs: [
-          'At Manager Review, authorized users review the document.',
+          'At Manager Review, the folder owner or an assigned manager with Manager Review access and the appropriate Can Approve or Can Reject permission reviews the document.',
         ],
         bullets: [
           'Approve advances the document to Final Quality.',
@@ -355,7 +366,7 @@ export const guideRegistry: GuideDefinition[] = [
         ],
         bullets: [
           'Release releases the document without VP Approval.',
-          'Route to VP Approval, then Send to VP Approval, sends the document to the assigned VP reviewers. Routing requires an eligible active VP reviewer assigned to the folder.',
+          'Route to VP Approval, then Send to VP Approval, sends the document to the assigned VP reviewers. The folder must have an active assigned VP with Approvals (Document Workflow), VP Approval (Stage 4), Can Approve, and read access to the folder and document.',
           'Reject — Assign Correction Task requests a correction. After resubmission, the document returns to Final Quality.',
         ],
         when: (access) => access.canViewFinalReleaseStage,
@@ -365,6 +376,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'VP Approval — Stage 4',
         paragraphs: [
           'This queue contains documents that Final Quality has routed to VP Approval. Only an assigned VP reviewer with the required workflow permissions can make a decision.',
+          'Approving requires Can Approve; requesting a correction requires Can Reject. The reviewer also needs VP Approval stage access and folder read access.',
           'Full Access users can monitor the queue. A Full Access user who is also assigned as a VP reviewer can make a decision when their workflow permissions allow it.',
         ],
         bullets: [
@@ -374,10 +386,23 @@ export const guideRegistry: GuideDefinition[] = [
         when: (access) => access.canViewVpApprovalStage,
       },
       {
+        id: 'workflow-troubleshooting',
+        title: 'Troubleshoot workflow reviews',
+        bullets: [
+          'Review or View is disabled: an open linked task blocks the document. The row identifies the task and its assignee. Resolve the open task; for a linked PCAR, submitting it for verification also ends this open-task block.',
+          'Confirm Accept is disabled: check Can Approve and ensure the Document ID is set. Ask a user with Resolve Document ID to save or generate it if needed.',
+          'Routing to VP Approval is refused: use Edit Folder to assign an active, eligible VP reviewer, then check the reviewer’s workflow permissions and folder and document read access.',
+          'You can open a VP review but cannot decide: Full Access can monitor the queue, but a decision also requires VP assignment and the corresponding Can Approve or Can Reject permission.',
+          'A document is missing: check its current stage, your stage permission, folder access and any applicable deny, as well as your Manager or VP assignment. Review additional queue pages when present.',
+          'A queue fails to load: select Retry. If it keeps failing, contact your DMS administrator.',
+        ],
+        when: () => true,
+      },
+      {
         id: 'correction-requested',
         title: 'Correction requested',
         bullets: [
-          'A correction request creates a task associated with the document.',
+          'A correction request creates a task associated with the document. Enter a task title, description, assignee and due date; priority, notes and an attachment are also available.',
           'The task is assigned to the responsible user or group.',
           'The responsible user completes the requested correction.',
           'The corrected document can be uploaded and resubmitted through the associated correction task.',
@@ -401,7 +426,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'tasks',
-    version: 2,
+    version: 3,
     title: 'Tasks (Internal Use) Guide',
     matches: (pathname) => pathname === '/tasks',
     requiredAccess: 'canViewTasks',
@@ -409,7 +434,7 @@ export const guideRegistry: GuideDefinition[] = [
       {
         id: 'about-tasks',
         title: 'About internal Tasks',
-        paragraphs: ['Tasks are internal work items. They are separate from audit PCAR findings and never enter the document-approval workflow. Every Task has its own automatic Task No., starting at TASK-000001. A Task may be linked to one or more files, folders, both, or neither.'],
+        paragraphs: ['Tasks are internal work items and are separate from audit PCAR findings. A correction task can be linked to a document approval; an open task linked to a document can block its workflow until the task is completed. Every Task has its own automatic Task No., starting at TASK-000001. A Task may be linked to one or more files, folders, both, or neither.'],
       },
       {
         id: 'creating-tasks',
@@ -424,7 +449,7 @@ export const guideRegistry: GuideDefinition[] = [
       {
         id: 'completing-tasks',
         title: 'Completing a Task',
-        paragraphs: ['Normal Tasks have an optional completion comment and optional attachments. They do not show PCAR status, corrective/preventive-action fields, PCAR verification, or target-closure fields.'],
+        paragraphs: ['Normal Tasks have an optional completion comment. Attachment requirements depend on the task type. Normal Tasks do not show PCAR status, corrective/preventive-action fields, PCAR verification, or target-closure fields.'],
         bullets: [
           'General Task and Review can be completed without an attachment.',
           'Correction, RCA, Audit Action, and Other require at least one attachment before completion.',
@@ -442,7 +467,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'pcar',
-    version: 4,
+    version: 5,
     title: 'PCAR (Auditor Findings) Guide',
     matches: (pathname) => pathname === '/pcars',
     requiredAccess: 'canViewPcar',
@@ -542,16 +567,26 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'historical-pcar-register',
         title: 'Historical PCAR Register',
         paragraphs: [
-          'Users with Manage All Tasks / PCARs can access the read-only Historical PCAR Register below the live register. It preserves PCAR history imported from the previous service desk without placing closed legacy work into any current user’s action queue.',
+          'Open Historical PCAR Archive opens a separate page for records imported from the previous system. Access requires PCAR / Corrective Action and Historical PCAR Archive permissions. View All Historical PCARs lets you see all records; otherwise you see records linked to you.',
           'Historical owner names remain exactly as exported. Where the name uniquely matches an active DMS user, the record also shows that linked account; unmatched former employees remain historical owners and are never reassigned automatically.',
         ],
         bullets: [
-          'Import history accepts the approved .xls or .xlsx legacy export and first shows the number of records ready to import.',
-          'Confirm import creates only records whose legacy Request ID is not already archived; a repeat upload therefore skips duplicates safely.',
           'Use the archive search to find a legacy ID, subject, historical owner, requester, or category.',
           'The archive is for traceability. Use the live PCAR Register for current work, assignments, corrective actions, and approvals.',
         ],
-        when: (access) => access.canManageAllTasks,
+        when: (access) => access.canViewHistoricalPcars,
+      },
+      {
+        id: 'historical-pcar-import',
+        title: 'Import historical PCARs',
+        paragraphs: ['Import history accepts the approved .xls or .xlsx legacy export and previews the number of records. Confirm import skips Request IDs already archived.'],
+        when: (access) => access.canViewHistoricalPcars && access.canImportHistoricalPcars,
+      },
+      {
+        id: 'historical-pcar-promote',
+        title: 'Move eligible open historical PCARs',
+        paragraphs: ['Move eligible open PCARs creates live work for eligible records. This action requires both Import Historical PCARs and Manage All Tasks / PCARs.'],
+        when: (access) => access.canViewHistoricalPcars && access.canImportHistoricalPcars && access.canManageAllTasks,
       },
     ],
     keywords: ['PCAR', 'corrective action', 'tasks', 'root cause analysis', 'preventive action'],
@@ -712,7 +747,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'search',
-    version: 1,
+    version: 2,
     title: 'Global Search Guide',
     matches: (pathname) => pathname === '/search',
     commonSections: [
@@ -721,7 +756,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'About Global Search',
         paragraphs: [
           'Global Search is used to search across DMS document content and available document information. It is opened from the search field in the top navigation.',
-          'Global Search is different from the search inside Document Library: Document Library search narrows the current library view, while Global Search searches document content across the DMS information available to the signed-in user.',
+          'Document Library search finds matching document metadata across accessible folders. Global Search also searches indexed document content and offers metadata search.',
           'Search does not bypass document access.',
         ],
       },
@@ -895,7 +930,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'admin-roles',
-    version: 1,
+    version: 2,
     title: 'Admin Roles Guide',
     matches: (pathname) => pathname === '/admin/roles',
     requiredAccess: 'canViewAdminPanel',
@@ -943,8 +978,9 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'document-workflow-access',
         title: 'Document Workflow access',
         paragraphs: [
-          'Role configuration can separately control access to workflow stages such as QA Review, Manager Review, and Final Release. Additional workflow capabilities can include Approve, Reject, and Resolve Document ID.',
+          'Role configuration separately controls QA Review (Stage 1), Manager Review (Stage 2), Final Release (Stage 3), and VP Approval (Stage 4), as well as Can Approve, Can Reject, and Resolve Document ID. The workflow page calls Stage 3 Final Quality.',
           'Giving a user access to the Document Workflow page does not necessarily mean they can access every workflow stage.',
+          'For a VP reviewer, enable Approvals (Document Workflow), VP Approval (Stage 4), and Can Approve; enable Can Reject if the reviewer must request corrections. Assign the user as a VP reviewer in Edit Folder. Routing also requires the assigned reviewer to be active and able to read the folder and document.',
         ],
         when: () => true,
       },
@@ -1423,7 +1459,7 @@ export const guideRegistry: GuideDefinition[] = [
   },
   {
     key: 'admin-database',
-    version: 2,
+    version: 3,
     title: 'Admin Database Guide',
     matches: (pathname) => pathname === '/admin/database',
     requiredAccess: 'canViewAdminPanel',
@@ -1452,7 +1488,7 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'database-backup',
         title: 'Database backup',
         paragraphs: [
-          'The backup area provides controls for creating or downloading database backups, including Download Backup. A backup can be used as a recovery point before significant administrative work.',
+          'Download Backup creates a .sql backup of database data and metadata. It does not include the stored document files, versions, attachments, or branding files. Use a complete recovery archive when you need the database and stored files together.',
         ],
         when: () => true,
       },
@@ -1479,7 +1515,7 @@ export const guideRegistry: GuideDefinition[] = [
           'Configure the schedule, then use Run Backup Now to queue the first archive. DMS keeps working if you leave the page; return to see whether it completed and whether the Synology copy succeeded.',
         ],
         bullets: [
-          'Enable the service, choose one or more frequencies, and set the local Africa/Cairo schedule time.',
+          'Enable the service, choose one or more frequencies, and set the schedule time in the time zone displayed by the page. The time zone comes from Platform Settings; the code default is Africa/Cairo. If the configured time zone is invalid, the scheduler falls back to UTC.',
           'Set Synology and Ubuntu retention separately. Ubuntu copies are stored in MinIO on this server and use local disk space. Enter 0 only when the storage plan permits keeping all copies.',
           'Destination path must be the path inside the API container: /mnt/synology/dms-recovery. It is mapped by Ubuntu to the approved Synology share.',
           'Leave Direct SMB fallback off when Ubuntu already mounts Synology with /etc/dms/synology-credentials. Do not enter or store NAS credentials in the portal.',

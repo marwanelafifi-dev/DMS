@@ -10,6 +10,10 @@
 - Full Access can monitor VP approvals; a Full Access user who is also assigned to the folder can make a decision if their other workflow permissions permit it.
 - Evidence links are not universally exactly one; upload selection is required when required documents are configured, and links can be added afterwards.
 - Document status uses Final Review, while the workflow stage tab uses Final Quality (Stage 3).
+- Document Library searches metadata across accessible folders while search text is entered; My Submissions stays restricted to the current user's submitted documents.
+- Historical PCAR Archive is a separate page guarded by PCAR and Historical PCAR Archive access; import and moving eligible open records require their own permissions.
+- Download Backup is database-only and excludes stored files. Scheduled backups use the configured platform time zone; the scheduler falls back to UTC for an invalid zone.
+- An open linked task blocks a document review. A linked PCAR in submitted status no longer triggers this open-task block, even before verification closes it.
 
 ---
 # Enhance the DMS Page Guide on every page
