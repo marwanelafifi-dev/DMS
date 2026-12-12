@@ -14,6 +14,8 @@
 - Historical PCAR Archive is a separate page guarded by PCAR and Historical PCAR Archive access; import and moving eligible open records require their own permissions.
 - Download Backup is database-only and excludes stored files. Scheduled backups use the configured platform time zone; the scheduler falls back to UTC for an invalid zone.
 - An open linked task blocks a document review. A linked PCAR in submitted status no longer triggers this open-task block, even before verification closes it.
+- The workspace audit-plan tab shows Cycle plan, while `/audits` opens the standalone journey register; both can use the same journey-record guidance. The record form no longer exposes controlled plan/report document fields. Saving the cycle plan requires Admin Panel access; creating or updating a stage record requires Create PCAR Findings and standard access.
+- Moving eligible historical PCARs creates live RCA tasks assigned to active linked owners and marks the archived records as moved. The current confirmation text calls them live PCARs; the guide describes the backend behavior.
 
 ---
 # Enhance the DMS Page Guide on every page

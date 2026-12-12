@@ -1,5 +1,10 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-12 — Guides for ISO, audit and archive pages
+
+- Added live, role-aware guides for ISO 9001 Workspace and Readiness, ISO 27001 Workspace, Audit Plan & Register, Historical PCAR Archive, Task / PCAR Reminder Policy and Admin Audit Programme. ISO readiness and journey-record sections are shared with the workspace tabs; Cycle plan and the standalone journey register retain their screen-specific instructions. The guides publish only existing visible page state, include available Show me targets and use registered view-only filter actions. Login remains intentionally excluded; legacy settings reuses the Users guide.
+- Code review found that historical promotion creates RCA tasks even though the confirmation describes them as live PCARs, and that controlled plan/report fields are not shown in the journey-record form. The guide documents actual behavior; the existing promotion confirmation remains a follow-up. The previously approved separate Reminders fixes and wider enhancements of older guides are still pending. Web-only change; no migration.
+
 ## 2026-12-12 — Priority Page Guide corrections
 
 - Corrected the existing Dashboard, Document Library, Document Workflow, Tasks, PCAR, Search, Roles, and Database guides. The text now reflects cross-folder metadata search, VP status and workflow permissions, correction tasks and open-task blocking, Historical PCAR access/import/promotion, database-only versus full recovery backups, and the configured backup time zone. Updated guide versions show the Updated dot to existing readers. These are web-only guide changes; no API or database migration is required. The remaining guide enhancements and separately requested Reminders fixes are still pending.
