@@ -60,7 +60,7 @@ describe('priority guide corrections', () => {
   it('keeps route and content versions synchronized', () => {
     for (const route of guideRoutes.filter((entry) => entry.available && entry.key !== 'reminders')) {
       const definition = guideRegistry.find((entry) => entry.key === route.key);
-      expect(definition?.version, route.path).toBe(route.version);
+      if (definition) expect(definition.version, route.path).toBe(route.version);
       expect(guideRoute(route.path)?.version).toBe(route.version);
     }
   });

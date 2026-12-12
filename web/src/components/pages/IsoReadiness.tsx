@@ -7,6 +7,8 @@ import type { ReadinessContact, ReadinessCoveredFolder, ReadinessEvidence, Readi
 import { Card, CardBody } from '../ui/Card';
 import { SkeletonCard } from '../ui/Skeleton';
 import { DepartmentReadinessPanel } from './DepartmentReadinessPanel';
+import { usePublishGuideState } from '../page-guide/PageGuideProvider';
+import { featureTargets, type GuideSnapshot, type GuideTarget } from '../page-guide/guideTypes';
 
 const isClosed = (task: Task) => task.status === 'done' || task.status === 'completed';
 const isOverdue = (task: Task) => {
@@ -42,6 +44,7 @@ export function IsoReadiness({ standard = 'ISO 9001:2015' }: { standard?: 'ISO 9
   const [coverageLoadError, setCoverageLoadError] = useState(false);
   const [contactsLoadError, setContactsLoadError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [departmentSearch, setDepartmentSearch] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -83,6 +86,13 @@ export function IsoReadiness({ standard = 'ISO 9001:2015' }: { standard?: 'ISO 9
   const overdueTasks = openTasks.filter(isOverdue);
   const activeEvidence = documents.filter((document) => document.isAssignedToSelectedCycle === true);
   const missingCoverage = coverageItems.filter(item => !item.hasEvidence);
+  const guideSnapshot = useMemo<GuideSnapshot>(() => ({ page: 'readiness', state: {
+    standard, loading: isLoading, loadError: cycleLoadError || tasksLoadError || usersLoadError || evidenceLoadError || coverageLoadError || contactsLoadError,
+    activeCycle: Boolean(activeCycleId), openPcars: tasksLoadError || !activeCycleId ? null : openPcars.length,
+    openTasks: tasksLoadError ? null : openTasks.length, evidence: evidenceLoadError || !activeCycleId ? null : activeEvidence.length,
+    gaps: coverageLoadError || !activeCycleId || coverageItems.length === 0 ? null : missingCoverage.length, departmentSearch,
+  }, actions: departmentSearch ? [{ label: 'Clear department search', run: () => setDepartmentSearch('') }] : [] }), [standard, isLoading, cycleLoadError, tasksLoadError, usersLoadError, evidenceLoadError, coverageLoadError, contactsLoadError, activeCycleId, openPcars.length, openTasks.length, activeEvidence.length, coverageItems.length, missingCoverage.length, departmentSearch]);
+  usePublishGuideState(guideSnapshot);
 
   if (isLoading) return <div className="space-y-5"><SkeletonCard /><SkeletonCard /></div>;
 
@@ -93,7 +103,7 @@ export function IsoReadiness({ standard = 'ISO 9001:2015' }: { standard?: 'ISO 9
     </div>
 
     <Card><CardBody className="p-0"><div className="grid divide-y divide-[#dbe2ec] sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:divide-white/10">
-      <Metric label="Open cycle PCARs" value={tasksLoadError || !activeCycleId ? '-' : openPcars.length} action="Open PCAR register" onClick={() => navigate('/pcars')} />
+      <Metric target={featureTargets.readinessSummary} label="Open cycle PCARs" value={tasksLoadError || !activeCycleId ? '-' : openPcars.length} action="Open PCAR register" onClick={() => navigate('/pcars')} />
       <Metric label="Unfinished DMS tasks" value={tasksLoadError ? '-' : openTasks.length} action="Open task list" onClick={() => navigate('/tasks')} danger={overdueTasks.length > 0} />
       <Metric label="Active-cycle evidence" value={evidenceLoadError || !activeCycleId ? '-' : activeEvidence.length} action="Open controlled documents" onClick={() => navigate('/documents')} />
       <Metric label="Processes without evidence" value={coverageLoadError || !activeCycleId || coverageItems.length === 0 ? '-' : missingCoverage.length} action="Open evidence library" onClick={() => navigate('/documents')} warning={missingCoverage.length > 0} />
@@ -105,13 +115,13 @@ export function IsoReadiness({ standard = 'ISO 9001:2015' }: { standard?: 'ISO 9
       {tasksLoadError ? <p role="alert" className="px-5 py-5 text-sm text-[#9f3038] dark:text-red-200">Tasks and PCARs could not be loaded. Refresh this page to try again.</p> : <div className="grid divide-y divide-[#dbe2ec] lg:grid-cols-2 lg:divide-x lg:divide-y-0 dark:divide-white/10"><WorkList title="Unfinished tasks" items={openTasks} overdueCount={overdueTasks.length} route="/tasks" emptyText="No unfinished tasks visible to you." onNavigate={navigate} />{cycleLoadError ? <p role="alert" className="px-5 py-5 text-sm text-[#9f3038] dark:text-red-200">The active audit cycle could not be loaded. Refresh this page to see its PCARs.</p> : <WorkList title="Open cycle PCARs" items={openPcars} overdueCount={overduePcars.length} route="/pcars" emptyText={activeCycleId ? 'No open PCARs linked to the active cycle.' : 'No active audit cycle is selected.'} onNavigate={navigate} />}</div>}
     </CardBody></Card>
 
-    <DepartmentReadinessPanel users={users} tasks={tasks} evidence={documents} requirements={coverageItems} contacts={readinessContacts} coveredFolders={coveredFolders} standard={standard} activeCycleId={activeCycleId} loadError={cycleLoadError || tasksLoadError || usersLoadError || evidenceLoadError || coverageLoadError || contactsLoadError} />
+    <DepartmentReadinessPanel users={users} tasks={tasks} evidence={documents} requirements={coverageItems} contacts={readinessContacts} coveredFolders={coveredFolders} standard={standard} activeCycleId={activeCycleId} loadError={cycleLoadError || tasksLoadError || usersLoadError || evidenceLoadError || coverageLoadError || contactsLoadError} query={departmentSearch} onQueryChange={setDepartmentSearch} />
   </div>;
 }
 
-function Metric({ label, value, action, onClick, danger = false, warning = false }: { label: string; value: number | string; action: string; onClick: () => void; danger?: boolean; warning?: boolean }) {
+function Metric({ label, value, action, onClick, danger = false, warning = false, target }: { label: string; value: number | string; action: string; onClick: () => void; danger?: boolean; warning?: boolean; target?: GuideTarget }) {
   const valueClass = danger ? 'text-[#c73c44]' : warning ? 'text-[#c27a12]' : 'text-[#26334d] dark:text-white';
-  return <div className="px-5 py-4"><p className="text-xs font-semibold uppercase tracking-wide text-[#718198]">{label}</p><p className={`mt-1 text-2xl font-semibold ${valueClass}`}>{value}</p><button onClick={onClick} className="mt-2 text-xs font-medium text-[#1763a5] hover:underline">{action}</button></div>;
+  return <div data-guide-target={target} className="px-5 py-4"><p className="text-xs font-semibold uppercase tracking-wide text-[#718198]">{label}</p><p className={`mt-1 text-2xl font-semibold ${valueClass}`}>{value}</p><button onClick={onClick} className="mt-2 text-xs font-medium text-[#1763a5] hover:underline">{action}</button></div>;
 }
 
 function WorkList({ title, items, overdueCount, route, emptyText, onNavigate }: { title: string; items: Task[]; overdueCount: number; route: '/tasks' | '/pcars'; emptyText: string; onNavigate: NavigateFunction }) {

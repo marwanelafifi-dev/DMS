@@ -11,13 +11,13 @@ export const guideRoutes: GuideRoute[] = [
   { path: '/send-announcement', key: 'announcements', title: 'Send Announcement', version: 1, access: 'canSendAnnouncements', available: true },
   { path: '/search', key: 'search', title: 'Global Search', version: 2, available: true },
   ...([['users', 'Users', 1], ['roles', 'Roles', 2], ['groups', 'Groups', 1], ['audit', 'Audit Trail', 1], ['settings', 'Settings', 1], ['notifications', 'Notifications', 2], ['company-data', 'Company Data', 1], ['database', 'Database', 3], ['api-keys', 'API Keys', 1]] as const).map(([key, title, version]) => ({ path: `/admin/${key}`, key: `admin-${key}`, title, version, access: 'canViewAdminPanel' as const, available: true })),
-  { path: '/iso-workspace', key: 'iso-workspace', title: 'ISO 9001 Workspace', version: 1, access: 'canViewIso9001Workspace' },
-  { path: '/iso-readiness', key: 'iso-readiness', title: 'ISO 9001 Readiness', version: 1, access: 'canViewIso9001Workspace' },
-  { path: '/iso27001-readiness', key: 'iso27001', title: 'ISO 27001 Workspace', version: 1, access: 'canViewIso27001Workspace' },
-  { path: '/audits', key: 'audits', title: 'Audit Plan & Register', version: 1, access: 'canViewIso9001AuditPlan' },
-  { path: '/tasks/history', key: 'history', title: 'Historical PCAR Archive', version: 1, access: 'canViewPcar', additionalAccess: 'canViewHistoricalPcars' },
-  { path: '/reminders/policy', key: 'policy', title: 'Task / PCAR Reminder Policy', version: 1, access: 'canManageTaskReminderPolicy' },
-  { path: '/admin/audit-programme', key: 'programme', title: 'Audit Programme', version: 1, access: 'canViewAdminPanel' },
+  { path: '/iso-workspace', key: 'iso-workspace', title: 'ISO 9001 Workspace', version: 1, access: 'canViewIso9001Workspace', available: true },
+  { path: '/iso-readiness', key: 'iso-readiness', title: 'ISO 9001 Readiness', version: 1, access: 'canViewIso9001Workspace', available: true },
+  { path: '/iso27001-readiness', key: 'iso27001', title: 'ISO 27001 Workspace', version: 1, access: 'canViewIso27001Workspace', available: true },
+  { path: '/audits', key: 'audits', title: 'Audit Plan & Register', version: 1, access: 'canViewIso9001AuditPlan', available: true },
+  { path: '/tasks/history', key: 'history', title: 'Historical PCAR Archive', version: 1, access: 'canViewPcar', additionalAccess: 'canViewHistoricalPcars', available: true },
+  { path: '/reminders/policy', key: 'policy', title: 'Task / PCAR Reminder Policy', version: 1, access: 'canManageTaskReminderPolicy', available: true },
+  { path: '/admin/audit-programme', key: 'programme', title: 'Audit Programme', version: 1, access: 'canViewAdminPanel', available: true },
 ];
 
 export function guideRoute(path: string): GuideRoute | undefined {

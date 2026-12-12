@@ -4,7 +4,7 @@ import { guideRoute, guideRoutes } from './guideRoutes';
 import { reminderTargets } from './guideTypes';
 
 describe('guide route inventory', () => {
-  it('tracks every application route, with explicit exceptions and pending guides', () => {
+  it('tracks every application route, with explicit exceptions', () => {
     const app = readFileSync('src/App.tsx', 'utf8');
     const paths = [...app.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]);
     for (const path of paths) {
@@ -12,12 +12,9 @@ describe('guide route inventory', () => {
       if (path === '/login' || path === '*') continue;
       // The legacy settings route displays the same Users screen as /admin/users.
       const route = guideRoute(path === '/settings/*' ? '/settings' : path);
-      expect(route, `Missing route inventory: ${path}`).toBeDefined();
+      expect(route?.available, `Missing guide: ${path}`).toBe(true);
     }
-    // These features are intentionally pending the review after the Reminders stage.
-    expect(guideRoutes.filter((route) => !route.available).map((route) => route.path).sort()).toEqual([
-      '/admin/audit-programme', '/audits', '/iso-readiness', '/iso-workspace', '/iso27001-readiness', '/reminders/policy', '/tasks/history',
-    ].sort());
+    expect(guideRoutes.filter((route) => !route.available)).toEqual([]);
     expect(guideRoute('/settings/legacy')?.key).toBe('admin-users');
   });
   it('renders each reminder target once using its shared constant', () => {

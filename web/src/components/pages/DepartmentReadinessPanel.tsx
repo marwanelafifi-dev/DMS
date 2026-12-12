@@ -13,10 +13,11 @@ import {
   type ReadinessRequirement,
 } from '../../utils/isoDepartmentReadiness';
 import { Card, CardBody } from '../ui/Card';
+import { featureTargets } from '../page-guide/guideTypes';
 
 type Standard = 'ISO 9001:2015' | 'ISO 27001:2022';
 
-export function DepartmentReadinessPanel({ users, tasks, evidence, requirements, contacts, coveredFolders, standard, activeCycleId, loadError }: {
+export function DepartmentReadinessPanel({ users, tasks, evidence, requirements, contacts, coveredFolders, standard, activeCycleId, loadError, query, onQueryChange }: {
   users: User[];
   tasks: Task[];
   evidence: ReadinessEvidence[];
@@ -26,12 +27,13 @@ export function DepartmentReadinessPanel({ users, tasks, evidence, requirements,
   standard: Standard;
   activeCycleId: string | null;
   loadError: boolean;
+  query: string;
+  onQueryChange: (value: string) => void;
 }) {
   const navigate = useNavigate();
   const pageAccess = usePageAccess();
   const canManage = pageAccess?.canViewAdminPanel === true;
   const canViewAllDepartments = pageAccess?.canViewAllIsoReadiness === true || pageAccess?.bypassFolderPermissions === true;
-  const [query, setQuery] = useState('');
   const rollup = useMemo(() => buildDepartmentReadiness(users, tasks, evidence, requirements, standard, activeCycleId, contacts, coveredFolders), [users, tasks, evidence, requirements, standard, activeCycleId, contacts, coveredFolders]);
   const term = query.trim().toLocaleLowerCase();
   const departments = rollup.departments.filter(department => !term || department.name.toLocaleLowerCase().includes(term) || department.people.some(person =>
@@ -43,7 +45,7 @@ export function DepartmentReadinessPanel({ users, tasks, evidence, requirements,
       <CardBody className="p-0">
         <div className="flex flex-col gap-4 border-b border-[#dbe2ec] px-5 py-5 lg:flex-row lg:items-end lg:justify-between dark:border-white/10">
           <div className="max-w-3xl">
-            <h2 className="section-heading">Department readiness</h2>
+            <h2 data-guide-target={featureTargets.readinessDepartments} className="section-heading">Department readiness</h2>
             <p className="mt-1 text-sm leading-6 text-[#52627a] dark:text-slate-300">{canViewAllDepartments
               ? 'All selected-cycle departments are visible. Responsible users come from the audit-cycle folder map.'
               : 'Showing only Procedure departments that match your DMS Group membership. Responsible users come from the audit-cycle folder map.'}</p>
@@ -52,7 +54,7 @@ export function DepartmentReadinessPanel({ users, tasks, evidence, requirements,
           <label className="relative block w-full shrink-0 lg:w-72">
             <span className="sr-only">Search departments or users</span>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52627a]" aria-hidden="true" />
-            <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Search department or user" className="field-control h-10 w-full pl-10 pr-3" />
+            <input data-guide-target={featureTargets.readinessSearch} value={query} onChange={event => onQueryChange(event.target.value)} placeholder="Search department or user" className="field-control h-10 w-full pl-10 pr-3" />
           </label>
         </div>
         {loadError ? (

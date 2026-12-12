@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Bell, Save } from 'lucide-react';
 import { Button, Card, CardBody } from '../ui';
 import { useToast } from '../../hooks/useToast';
 import { apiClient, type TaskNotificationPolicy, type TaskReminderStage } from '../../utils/api';
+import { usePublishGuideState } from '../page-guide/PageGuideProvider';
+import { featureTargets, type GuideSnapshot } from '../page-guide/guideTypes';
 
 const DEFAULT_POLICY: TaskNotificationPolicy = {
   enabled: true,
@@ -27,6 +29,12 @@ export function TaskReminderPolicy() {
   const [users, setUsers] = useState<Array<{ userId: string; fullName: string; role: string }>>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const guideSnapshot = useMemo<GuideSnapshot>(() => ({ page: 'reminder-policy', state: {
+    loading: isLoading, enabled: policy.enabled,
+    enabledStages: STAGES.filter(({ key }) => policy[key].enabled).map(({ key, label, editableDays }) => editableDays ? `${label} (${policy[key].daysBeforeDue} days)` : label),
+    firstDays: policy.firstBeforeDue.daysBeforeDue, secondDays: policy.secondBeforeDue.daysBeforeDue,
+  }, actions: [] }), [policy, isLoading]);
+  usePublishGuideState(guideSnapshot);
 
   useEffect(() => {
     Promise.all([apiClient.getTaskNotificationPolicy(), apiClient.getUsers({ activeOnly: true })])
@@ -89,7 +97,7 @@ export function TaskReminderPolicy() {
             </div>
           </div>
           <label className="inline-flex items-center gap-2 text-sm font-medium text-[#26334d] dark:text-white">
-            <input type="checkbox" checked={policy.enabled} onChange={(event) => setPolicy({ ...policy, enabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-[#3f8bca] focus:ring-[#3f8bca]" />
+            <input data-guide-target={featureTargets.policyEnable} type="checkbox" checked={policy.enabled} onChange={(event) => setPolicy({ ...policy, enabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-[#3f8bca] focus:ring-[#3f8bca]" />
             Enable automatic reminders
           </label>
         </div>
@@ -99,7 +107,7 @@ export function TaskReminderPolicy() {
             return <div key={key} className="rounded-[6px] border border-[#e2e8f0] p-4 dark:border-white/10">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                 <label className="inline-flex min-w-36 items-center gap-2 text-sm font-semibold text-[#26334d] dark:text-white">
-                  <input type="checkbox" checked={stage.enabled} onChange={(event) => updateStage(key, { enabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-[#3f8bca] focus:ring-[#3f8bca]" />
+                  <input data-guide-target={key === 'creation' ? featureTargets.policyStages : undefined} type="checkbox" checked={stage.enabled} onChange={(event) => updateStage(key, { enabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-[#3f8bca] focus:ring-[#3f8bca]" />
                   {label}
                 </label>
                 {editableDays ? <label className="flex items-center gap-2 text-sm text-[#52627a] dark:text-slate-300">Days <input type="number" min="1" max="365" value={stage.daysBeforeDue} onChange={(event) => updateStage(key, { daysBeforeDue: Number(event.target.value) || 1 })} className="field-control h-9 w-20 px-2" /> before due</label>
@@ -126,7 +134,7 @@ export function TaskReminderPolicy() {
               </div>}
             </div>;
           })}
-          <div className="flex justify-end pt-1"><Button variant="primary" onClick={save} disabled={isSaving} leftIcon={<Save className="h-4 w-4" />}>{isSaving ? 'Saving…' : 'Save reminder policy'}</Button></div>
+          <div className="flex justify-end pt-1"><Button data-guide-target={featureTargets.policySave} variant="primary" onClick={save} disabled={isSaving} leftIcon={<Save className="h-4 w-4" />}>{isSaving ? 'Saving…' : 'Save reminder policy'}</Button></div>
         </CardBody>
       </Card>
     </div>

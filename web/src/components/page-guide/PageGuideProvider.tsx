@@ -10,6 +10,7 @@ import type { GuideDefinition, GuideSection } from './guideRegistry';
 const PageGuideModal = lazy(() => import('./PageGuideModal').then((m) => ({ default: m.PageGuideModal })));
 const GuideHighlight = lazy(() => import('./GuideHighlight').then((m) => ({ default: m.GuideHighlight })));
 const STORAGE_PREFIX = 'dms.pageGuides.seen.';
+const FEATURE_GUIDE_KEYS = new Set(['iso-workspace', 'iso-readiness', 'iso27001', 'audits', 'history', 'policy', 'programme']);
 interface PageGuideContextValue {
   openCurrentGuide: (section?: string) => void;
   hasCurrentGuide: boolean;
@@ -50,6 +51,7 @@ export function PageGuideProvider({ children }: { children: ReactNode }) {
   const [section, setSection] = useState<string>();
   const [legacy, setLegacy] = useState<{ guide: GuideDefinition; sections: GuideSection[] } | null>(null);
   const [liveBuilder, setLiveBuilder] = useState<typeof import('./remindersGuide').remindersSections>();
+  const [featureBuilder, setFeatureBuilder] = useState<typeof import('./featureGuides').featureSections>();
   const [highlight, setHighlight] = useState<{ target: GuideTarget; label: string; buttonKey: string; sectionId: string; scrollTop: number } | null>(null);
   const [restore, setRestore] = useState<{ buttonKey: string; scrollTop: number }>();
   const opener = useRef<HTMLElement | null>(null);
@@ -62,7 +64,7 @@ export function PageGuideProvider({ children }: { children: ReactNode }) {
   const guideUpdated = !!route && seen > 0 && seen < route.version;
 
   useEffect(() => {
-    setOpen(false); setHighlight(null); setSection(undefined); setLegacy(null); setLiveBuilder(undefined);
+    setOpen(false); setHighlight(null); setSection(undefined); setLegacy(null); setLiveBuilder(undefined); setFeatureBuilder(undefined);
     if (!route || !route.available || denied || !user || access === null) return;
     const key = `${user.userId}:${route.key}`;
     if (identity.current === key) return;
@@ -75,6 +77,8 @@ export function PageGuideProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     if (route.key === 'reminders') {
       import('./remindersGuide').then((module) => { if (!cancelled) setLiveBuilder(() => module.remindersSections); });
+    } else if (FEATURE_GUIDE_KEYS.has(route.key)) {
+      import('./featureGuides').then((module) => { if (!cancelled) setFeatureBuilder(() => module.featureSections); });
     } else {
       import('./guideRegistry').then((module) => {
         if (cancelled || !access) return;
@@ -105,7 +109,7 @@ export function PageGuideProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [open, highlight, hasCurrentGuide, openCurrentGuide]);
   const value = useMemo(() => ({ openCurrentGuide, hasCurrentGuide, guideUpdated, publish, setSupportEmail }), [openCurrentGuide, hasCurrentGuide, guideUpdated, publish, setSupportEmail]);
-  const liveSections = denied && route ? [{ id: 'denied', title: route.title, paragraphs: [`You do not have access to ${route.title}. Contact ${support}.`] }] : liveBuilder?.(snapshot, support);
+  const liveSections = denied && route ? [{ id: 'denied', title: route.title, paragraphs: [`You do not have access to ${route.title}. Contact ${support}.`] }] : route && access && featureBuilder ? featureBuilder(route.key, snapshot, access, support) : liveBuilder?.(snapshot, support);
   const startHighlight = (target: GuideTarget, label: string, button: HTMLElement | null) => {
     const sectionId = button?.closest('section')?.id.replace('page-guide-section-', '') || 'right-now';
     setSection(sectionId);
@@ -115,13 +119,13 @@ export function PageGuideProvider({ children }: { children: ReactNode }) {
   return <PageGuideContext.Provider value={value}>
     {children}
     <Suspense fallback={null}>
-      {open && route && <PageGuideModal open title={denied ? 'Access denied' : `${route.title} Guide`} role={roleLabel(user?.role ?? 'No Access')} support={support} denied={denied} sections={liveSections ?? legacy?.sections ?? []} loading={!denied && !liveSections && !legacy} restore={restore} initialSection={section ?? (snapshot?.page === 'reminders' && snapshot.state.dialog === 'create' ? 'create' : snapshot?.page === 'reminders' && snapshot.state.dialog === 'details' ? 'details' : snapshot?.page === 'reminders' && snapshot.state.total > 0 && snapshot.state.shown === 0 ? 'troubleshooting' : undefined)} onClose={() => { setRestore(undefined); close(); }} onHighlight={startHighlight} />}
+      {open && route && <PageGuideModal open title={denied ? 'Access denied' : `${route.title} Guide`} role={roleLabel(user?.role ?? 'No Access')} support={support} denied={denied} sections={liveSections ?? legacy?.sections ?? []} loading={!denied && !liveSections && !legacy} restore={restore} initialSection={section ?? (snapshot?.page === 'reminders' && snapshot.state.dialog === 'create' ? 'create' : snapshot?.page === 'reminders' && snapshot.state.dialog === 'details' ? 'details' : snapshot?.page === 'reminders' && snapshot.state.total > 0 && snapshot.state.shown === 0 ? 'troubleshooting' : snapshot?.page === 'history' && snapshot.state.detailsOpen ? 'about-history' : snapshot?.page === 'audit-plan' && snapshot.state.recordOpen ? 'audit-records' : undefined)} onClose={() => { setRestore(undefined); close(); }} onHighlight={startHighlight} />}
       {highlight && <GuideHighlight target={highlight.target} label={highlight.label} onBack={() => { setRestore({ buttonKey: highlight.buttonKey, scrollTop: highlight.scrollTop }); setSection(highlight.sectionId); setHighlight(null); setOpen(true); }} onDone={(clicked) => close(!clicked)} />}
     </Suspense>
   </PageGuideContext.Provider>;
 }
 export function usePageGuide(): PageGuideContextValue { return useContext(PageGuideContext) ?? fallback; }
-export function usePublishGuideState(snapshot: GuideSnapshot) {
+export function usePublishGuideState(snapshot: GuideSnapshot | null) {
   const { publish } = usePageGuide();
-  useEffect(() => { publish(snapshot); return () => publish(null); }, [publish, snapshot]);
+  useEffect(() => { if (!snapshot) return; publish(snapshot); return () => publish(null); }, [publish, snapshot]);
 }
