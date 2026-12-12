@@ -180,12 +180,12 @@ export function Reminders() {
 
   const guideSnapshot = useMemo<GuideSnapshot>(() => ({
     page: 'reminders',
-    state: { loading: isLoading, total: stats.total, pending: stats.pending, sent: stats.sent, shown: filteredReminders.length, search: searchQuery, filter: filterStatus, canDelete: canDeleteReminders, dialog: showAddForm ? 'create' : viewingReminder ? 'details' : null, taskListFailed: Boolean(tasksError) },
+    state: { loading: isLoading, total: stats.total, pending: stats.pending, sent: stats.sent, shown: filteredReminders.length, search: searchQuery, filter: filterStatus, canDelete: access === null ? null : canDeleteReminders, dialog: showAddForm ? 'create' : viewingReminder ? 'details' : null, taskListFailed: Boolean(tasksError) },
     actions: [
       ...(searchQuery ? [{ label: 'Clear search', run: () => setSearchQuery('') }] : []),
       ...(filterStatus !== 'all' ? [{ label: 'Show all reminders', run: () => setFilterStatus('all') }] : []),
     ],
-  }), [isLoading, stats.total, stats.pending, stats.sent, filteredReminders.length, searchQuery, filterStatus, canDeleteReminders, showAddForm, viewingReminder, tasksError]);
+  }), [isLoading, stats.total, stats.pending, stats.sent, filteredReminders.length, searchQuery, filterStatus, access, canDeleteReminders, showAddForm, viewingReminder, tasksError]);
   usePublishGuideState(guideSnapshot);
 
   const formatDate = (dateString?: string | null) => {

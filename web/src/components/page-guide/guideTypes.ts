@@ -15,7 +15,7 @@ export interface RemindersSnapshot {
   shown: number;
   search: string;
   filter: 'all' | 'pending' | 'sent';
-  canDelete: boolean;
+  canDelete: boolean | null;
   dialog: 'create' | 'details' | null;
   taskListFailed: boolean;
 }

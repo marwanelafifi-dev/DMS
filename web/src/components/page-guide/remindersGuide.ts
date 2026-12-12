@@ -2,7 +2,7 @@ import { reminderTargets as t, type GuideSnapshot, type LiveGuideSection } from 
 
 export function remindersSections(snapshot: GuideSnapshot | null, support: string): LiveGuideSection[] {
   const state = snapshot?.page === 'reminders' ? snapshot.state : null;
-  const access = state?.canDelete
+  const access = !state || state.canDelete === null ? 'Loading your reminder permissions…' : state.canDelete
     ? 'You can create, send and delete reminders.'
     : `You can create and send reminders. Your role does not include Delete Reminders. To request it, contact ${support}.`;
   let now = 'Loading reminders…';
@@ -40,7 +40,7 @@ export function remindersSections(snapshot: GuideSnapshot | null, support: strin
       '**Once** does not repeat. **Every week** adds seven days; **Every month**, **Every quarter**, **Every 6 months** and **Every year** add one, three, six or twelve calendar months.',
       'If the next month has fewer days, the date is adjusted to its last day. Later dates are calculated from that adjusted date. If dates have passed, the next future date is chosen; missed occurrences are not replayed. Repeats are calculated in UTC, so the displayed local time can shift when daylight saving changes.',
       'After each attempt a repeating reminder stays **Pending** and its **Due Date** advances. Reminders are not sent for tasks that are already completed.',
-      state?.canDelete ? 'To stop a repeating reminder, select **Delete** on the reminder. Deletion cannot be undone.' : `To stop a repeating reminder, ask a user with **Delete Reminders** to delete it. Contact ${support} for help.`,
+      !state || state.canDelete === null ? 'Loading your permission to delete reminders.' : state.canDelete ? 'To stop a repeating reminder, select **Delete** on the reminder. Deletion cannot be undone.' : `To stop a repeating reminder, ask a user with **Delete Reminders** to delete it. Contact ${support} for help.`,
     ] },
     { id: 'statuses', title: 'Understand statuses and delivery', paragraphs: [
       '**Pending** means the next occurrence has not been processed. **Sent** means the DMS attempted the one-time reminder; it does not confirm the person received it.',
@@ -59,7 +59,7 @@ export function remindersSections(snapshot: GuideSnapshot | null, support: strin
       'Creation fails: select a task, recipient and date, and check that the task is still incomplete and the recipient is active.',
       'A reminder stays Pending after its time: check whether the task is completed; otherwise allow time for the background check or use **Mark as Sent**.',
       'The recipient received nothing: check the recipient, delivery type and junk folder; ask an administrator to check notifications and the Audit Trail.',
-      ...(state?.canDelete ? [] : ['Delete is missing: your role does not include **Delete Reminders**. Contact ' + support + '.']),
+      ...(state && state.canDelete === false ? ['Delete is missing: your role does not include **Delete Reminders**. Contact ' + support + '.'] : []),
       'A create, send or delete error appears: check the displayed reason, retry the action and contact ' + support + ' if it continues.',
     ] },
   ];

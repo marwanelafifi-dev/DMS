@@ -8,6 +8,9 @@ const textOf = (snapshot: GuideSnapshot) => JSON.stringify(remindersSections(sna
 describe('Reminders guide', () => {
   it('explains loading instead of showing misleading zero counts', () => {
     expect(textOf({ ...base, state: { ...base.state, loading: true, total: 0 } })).toContain('Loading reminders');
+    const loadingAccess = textOf({ ...base, state: { ...base.state, canDelete: null } });
+    expect(loadingAccess).toContain('Loading your reminder permissions');
+    expect(loadingAccess).not.toContain('does not include Delete Reminders');
   });
   it('shows actual counts, role permissions and the recipient scope', () => {
     const text = textOf(base);
