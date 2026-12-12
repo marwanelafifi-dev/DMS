@@ -1,5 +1,10 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-12 — Page Guide: Reminders review stage
+
+- Extended the shared Page Guide with in-memory page snapshots, role and configured support information, context-aware sections, reversible view fixes, keyboard help, and accessible control highlights. Guide content and highlighting load on demand. First-time visitors still see the guide automatically; existing readers see an Updated indicator for a new version. The access-denied guide exposes only the page name and support contact.
+- The Reminders guide explains the recipient-only list, local reminder time, delivery attempts, repeat scheduling, completion rules and the user's Delete Reminders access. It does not claim an existing reminder repeats because the list response does not include recurrence. This is the review checkpoint: the other enhanced page guides and the separately requested Reminders API/UI fixes are pending approval. The default support address in code is `ithelpdesk@si-ware.com`; check the saved setting on the server. No migration or API change is included; rebuild the web container to deploy this stage.
+
 ## 2026-12-12 — Reminder task picker
 
 - Create New Reminder now loads every page of accessible tasks each time the dialog opens and shows only tasks that are not `done` or `completed`. Open, in-progress and submitted tasks remain selectable. A failed page shows an error with retry instead of a partial or misleading empty list. The API already rejects reminders for a completed task, including one completed after the dialog was opened. This update is web-only and needs no database migration.
