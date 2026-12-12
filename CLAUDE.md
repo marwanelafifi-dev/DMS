@@ -1,5 +1,9 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-12 — Reminder task picker
+
+- Create New Reminder now loads every page of accessible tasks each time the dialog opens and shows only tasks that are not `done` or `completed`. Open, in-progress and submitted tasks remain selectable. A failed page shows an error with retry instead of a partial or misleading empty list. The API already rejects reminders for a completed task, including one completed after the dialog was opened. This update is web-only and needs no database migration.
+
 ## 2026-12-11 — Full Access visibility of VP Approval
 
 - Full Access users with VP-stage visibility can monitor every VP Approval queue item and open its review details. Other users remain scoped to their assigned folders. Monitoring does not grant the VP decision: approving/releasing or requesting correction still requires the assigned VP and the existing workflow permissions.

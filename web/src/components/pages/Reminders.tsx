@@ -17,6 +17,9 @@ export function Reminders() {
 
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [taskLoadAttempt, setTaskLoadAttempt] = useState(0);
   const [users, setUsers] = useState<Array<{ userId: string; fullName: string }>>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -35,9 +38,40 @@ export function Reminders() {
 
   useEffect(() => {
     void loadReminders();
-    void loadTasks();
     void loadUsers();
   }, []);
+
+  // Refresh each time the form opens: a task may have been completed since
+  // the last visit. Read every page before filtering so older open tasks are
+  // not hidden behind completed tasks on earlier pages.
+  useEffect(() => {
+    if (!showAddForm) return;
+    let cancelled = false;
+    setTasksLoading(true);
+    setTasksError(null);
+    setTasks([]);
+    setNewReminder((current) => ({ ...current, taskId: '' }));
+    const load = async () => {
+      try {
+        const allTasks: Task[] = [];
+        let totalPages = 1;
+        for (let page = 1; page <= totalPages; page++) {
+          const result = await apiClient.getTasks({ page, pageSize: 200 });
+          if (!result.success || !Array.isArray(result.data)) throw new Error(result.error || 'Could not load tasks.');
+          allTasks.push(...result.data as Task[]);
+          if (page === 1) totalPages = Math.max(1, result.totalPages ?? 1);
+          if (cancelled) return;
+        }
+        if (!cancelled) setTasks(allTasks.filter((task) => !['done', 'completed'].includes(String(task.status).trim().toLowerCase())));
+      } catch {
+        if (!cancelled) setTasksError('Could not load tasks. Please try again.');
+      } finally {
+        if (!cancelled) setTasksLoading(false);
+      }
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [showAddForm, taskLoadAttempt]);
 
   const loadReminders = async () => {
     setIsLoading(true);
@@ -48,17 +82,6 @@ export function Reminders() {
       showError('Failed to load reminders');
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  // The API keys reminders to a real task GUID, so the form offers actual tasks
-  // instead of asking the user to type an ID that would be rejected.
-  const loadTasks = async () => {
-    try {
-      const res = await apiClient.getTasks();
-      setTasks(Array.isArray(res.data) ? (res.data as Task[]) : []);
-    } catch {
-      showError('Failed to load tasks for the reminder form');
     }
   };
 
@@ -322,6 +345,7 @@ export function Reminders() {
                   id="reminder-task"
                   value={newReminder.taskId}
                   onChange={(e) => handleSelectTask(e.target.value)}
+                  disabled={tasksLoading || Boolean(tasksError) || tasks.length === 0}
                   className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 >
                   <option value="">Select a task…</option>
@@ -329,9 +353,11 @@ export function Reminders() {
                     <option key={task.taskId} value={task.taskId}>{task.title}</option>
                   ))}
                 </select>
-                {tasks.length === 0 && (
+                {tasksLoading && <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">Loading incomplete tasks…</p>}
+                {tasksError && <p role="alert" className="mt-2 text-xs text-red-600">{tasksError} <button type="button" onClick={() => setTaskLoadAttempt((attempt) => attempt + 1)} className="underline">Retry</button></p>}
+                {!tasksLoading && !tasksError && tasks.length === 0 && (
                   <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                    No tasks available yet — create a task first.
+                    No incomplete tasks are available.
                   </p>
                 )}
               </div>
@@ -392,7 +418,7 @@ export function Reminders() {
                 <Button variant="secondary" onClick={() => setShowAddForm(false)} disabled={isSubmitting}>
                   Cancel
                 </Button>
-                <Button variant="primary" onClick={handleCreateReminder} disabled={isSubmitting}>
+                <Button variant="primary" onClick={handleCreateReminder} disabled={isSubmitting || tasksLoading || Boolean(tasksError) || !newReminder.taskId}>
                   {isSubmitting ? 'Creating...' : 'Create'}
                 </Button>
               </div>
