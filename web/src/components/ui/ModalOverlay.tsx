@@ -21,6 +21,8 @@ export function ModalOverlay({ children, onClose, className = '', ...props }: Mo
     openModalStack.push({ id, element });
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // The guide is a separate portal above application dialogs.
+      if (document.querySelector('[data-page-guide-open], [data-page-guide-highlight]')) return;
       const topMost = openModalStack.filter((candidate) =>
         !openModalStack.some((other) => other.id !== candidate.id && candidate.element.contains(other.element)),
       ).at(-1);

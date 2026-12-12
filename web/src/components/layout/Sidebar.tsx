@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { usePageAccess } from '../../hooks/usePageAccess';
 import { apiClient, type HeaderSettings, type PageAccessRoleFlags } from '../../utils/api';
+import { usePageGuide } from '../page-guide/PageGuideProvider';
 import {
   Bell,
   BellRing,
@@ -65,6 +66,7 @@ export function Sidebar({ isExpanded = false, onToggleExpand, isCollapsed = fals
   const navigate = useNavigate();
   const location = useLocation();
   const pageAccess = usePageAccess();
+  const { setSupportEmail } = usePageGuide();
   // Never optimistically render navigation while permissions are loading.
   // Besides creating a distracting flash, doing so reveals page names to an
   // account that may not be authorized to know those areas exist.
@@ -82,9 +84,9 @@ export function Sidebar({ isExpanded = false, onToggleExpand, isCollapsed = fals
 
   useEffect(() => {
     apiClient.getPlatformSettings()
-      .then((res) => { if (res.success && res.data?.header) setHeaderConfig(res.data.header); })
+      .then((res) => { if (res.success && res.data?.header) setHeaderConfig(res.data.header); if (res.success) setSupportEmail(res.data?.general?.supportEmail); })
       .catch(() => {});
-  }, []);
+  }, [setSupportEmail]);
 
   const isActive = (item: (typeof navItems)[number]) => {
     if (item.exact) return location.pathname === '/';

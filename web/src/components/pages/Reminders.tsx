@@ -1,18 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Card, CardBody, Button, Badge } from '../ui';
 import { SkeletonTable } from '../ui/Skeleton';
-import { Bell, CheckCircle2, Clock, Trash2, Plus, X, Search } from 'lucide-react';
+import { Bell, CheckCircle2, Clock, Trash2, Plus, X, Search, CircleHelp } from 'lucide-react';
 import { apiClient, DEV_USER_ID } from '../../utils/api';
 import { useToast } from '../../hooks/useToast';
 import { usePageAccess } from '../../hooks/usePageAccess';
 import type { Reminder, ReminderChannel, ReminderRecurrence, Task } from '../../types';
 import { ModalOverlay } from '../ui/ModalOverlay';
+import { usePageGuide, usePublishGuideState } from '../page-guide/PageGuideProvider';
+import { reminderTargets, type GuideSnapshot } from '../page-guide/guideTypes';
 
 const CHANNELS: ReminderChannel[] = ['APP', 'EMAIL', 'BOTH'];
 
 export function Reminders() {
   const { showSuccess, showError } = useToast();
   const access = usePageAccess();
+  const { openCurrentGuide } = usePageGuide();
   const canDeleteReminders = access?.canDeleteReminders === true;
 
   const [reminders, setReminders] = useState<Reminder[]>([]);
@@ -175,6 +178,16 @@ export function Reminders() {
     sent: reminders.filter(r => r.isSent).length,
   };
 
+  const guideSnapshot = useMemo<GuideSnapshot>(() => ({
+    page: 'reminders',
+    state: { loading: isLoading, total: stats.total, pending: stats.pending, sent: stats.sent, shown: filteredReminders.length, search: searchQuery, filter: filterStatus, canDelete: canDeleteReminders, dialog: showAddForm ? 'create' : viewingReminder ? 'details' : null, taskListFailed: Boolean(tasksError) },
+    actions: [
+      ...(searchQuery ? [{ label: 'Clear search', run: () => setSearchQuery('') }] : []),
+      ...(filterStatus !== 'all' ? [{ label: 'Show all reminders', run: () => setFilterStatus('all') }] : []),
+    ],
+  }), [isLoading, stats.total, stats.pending, stats.sent, filteredReminders.length, searchQuery, filterStatus, canDeleteReminders, showAddForm, viewingReminder, tasksError]);
+  usePublishGuideState(guideSnapshot);
+
   const formatDate = (dateString?: string | null) => {
     const time = dateString ? new Date(dateString).getTime() : Number.NaN;
     if (Number.isNaN(time)) return 'No date';
@@ -192,14 +205,14 @@ export function Reminders() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-serif font-bold tracking-tight text-navy-900 dark:text-white">Reminders</h1>
-        <Button variant="primary" size="md" onClick={() => setShowAddForm(true)}>
+        <Button data-guide-target={reminderTargets.newButton} variant="primary" size="md" onClick={() => setShowAddForm(true)}>
           <Plus className="w-4 h-4 mr-2 inline" />
           New Reminder
         </Button>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div data-guide-target={reminderTargets.summary} className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card className="bg-white dark:bg-navy-950 border-l-4 border-l-navy-700">
           <CardBody className="flex items-center justify-between">
             <div>
@@ -242,6 +255,7 @@ export function Reminders() {
         <div className="flex-1 relative">
           <Search className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
           <input
+            data-guide-target={reminderTargets.search}
             type="text"
             placeholder="Search reminders..."
             className="w-full pl-10 pr-4 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -251,6 +265,7 @@ export function Reminders() {
         </div>
 
         <select
+          data-guide-target={reminderTargets.status}
           className="px-4 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white focus:ring-2 focus:ring-blue-500"
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value as any)}
@@ -262,7 +277,7 @@ export function Reminders() {
       </div>
 
       {/* Reminders List */}
-      {isLoading ? (
+      <div data-guide-target={reminderTargets.list}>{isLoading ? (
         <SkeletonTable />
       ) : filteredReminders.length === 0 ? (
         <Card className="bg-white dark:bg-navy-950">
@@ -323,7 +338,7 @@ export function Reminders() {
             </Card>
           ))}
         </div>
-      )}
+      )}</div>
 
       {/* Add Reminder Modal */}
       {showAddForm && (
@@ -331,6 +346,7 @@ export function Reminders() {
           <Card className="w-full max-w-md">
             <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-navy-700">
               <h2 className="text-lg font-serif font-bold text-navy-900 dark:text-white">Create New Reminder</h2>
+              <button type="button" aria-label="Help with creating a reminder" onClick={() => openCurrentGuide('create')} className="ml-auto mr-3 rounded p-1 text-blue-700 dark:text-blue-300"><CircleHelp className="h-5 w-5" /></button>
               <button
                 onClick={() => setShowAddForm(false)}
                 className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
@@ -342,6 +358,7 @@ export function Reminders() {
               <div>
                 <label htmlFor="reminder-task" className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Task *</label>
                 <select
+                  data-guide-target={reminderTargets.task}
                   id="reminder-task"
                   value={newReminder.taskId}
                   onChange={(e) => handleSelectTask(e.target.value)}
@@ -365,6 +382,7 @@ export function Reminders() {
               <div>
                 <label htmlFor="reminder-recipient" className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Remind *</label>
                 <select
+                  data-guide-target={reminderTargets.recipient}
                   id="reminder-recipient"
                   value={newReminder.recipientId}
                   onChange={(e) => setNewReminder({ ...newReminder, recipientId: e.target.value })}
@@ -380,6 +398,7 @@ export function Reminders() {
               <div>
                 <label htmlFor="reminder-channel" className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Delivery *</label>
                 <select
+                  data-guide-target={reminderTargets.delivery}
                   id="reminder-channel"
                   value={newReminder.reminderType}
                   onChange={(e) => setNewReminder({ ...newReminder, reminderType: e.target.value as ReminderChannel })}
@@ -394,6 +413,7 @@ export function Reminders() {
               <div>
                 <label htmlFor="reminder-due" className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Due Date *</label>
                 <input
+                  data-guide-target={reminderTargets.date}
                   id="reminder-due"
                   type="datetime-local"
                   value={newReminder.dueDate}
@@ -404,7 +424,7 @@ export function Reminders() {
 
               <div>
                 <label htmlFor="reminder-recurrence" className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Repeat</label>
-                <select id="reminder-recurrence" value={newReminder.recurrence} onChange={(e) => setNewReminder({ ...newReminder, recurrence: e.target.value as ReminderRecurrence })} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white">
+                <select data-guide-target={reminderTargets.repeat} id="reminder-recurrence" value={newReminder.recurrence} onChange={(e) => setNewReminder({ ...newReminder, recurrence: e.target.value as ReminderRecurrence })} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white">
                   <option value="once">Once</option>
                   <option value="weekly">Every week</option>
                   <option value="monthly">Every month</option>
@@ -434,6 +454,7 @@ export function Reminders() {
               <h2 className="flex items-center gap-2 text-lg font-serif font-bold text-navy-900 dark:text-white">
                 <Bell className="w-5 h-5" /> Reminder Details
               </h2>
+              <button type="button" aria-label="Help with reminder details" onClick={() => openCurrentGuide('details')} className="ml-auto mr-3 rounded p-1 text-blue-700 dark:text-blue-300"><CircleHelp className="h-5 w-5" /></button>
               <button
                 onClick={() => setViewingReminder(null)}
                 className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
@@ -461,7 +482,7 @@ export function Reminders() {
               </div>
 
               {viewingReminder.recipient?.fullName && (
-                <div>
+                <div data-guide-target={reminderTargets.detailsRecipient}>
                   <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Recipient</p>
                   <p className="text-sm text-navy-900 dark:text-white">{viewingReminder.recipient.fullName}{viewingReminder.recipient.email ? ` (${viewingReminder.recipient.email})` : ''}</p>
                 </div>
@@ -486,12 +507,12 @@ export function Reminders() {
 
               <div className="flex gap-2 justify-end pt-2 border-t border-gray-200 dark:border-navy-700">
                 {!viewingReminder.isSent && (
-                  <Button variant="secondary" onClick={() => { handleSendReminder(viewingReminder.reminderId); setViewingReminder(null); }}>
+                  <Button data-guide-target={reminderTargets.send} variant="secondary" onClick={() => { handleSendReminder(viewingReminder.reminderId); setViewingReminder(null); }}>
                     Mark as Sent
                   </Button>
                 )}
                 {canDeleteReminders && (
-                  <Button variant="danger" onClick={() => { handleDeleteReminder(viewingReminder.reminderId); setViewingReminder(null); }}>
+                  <Button data-guide-target={reminderTargets.delete} variant="danger" onClick={() => { handleDeleteReminder(viewingReminder.reminderId); setViewingReminder(null); }}>
                     Delete
                   </Button>
                 )}

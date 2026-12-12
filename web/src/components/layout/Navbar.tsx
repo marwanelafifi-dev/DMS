@@ -19,7 +19,7 @@ export function Navbar({ onMenuClick: _onMenuClick }: NavbarProps) {
   const navigate = useNavigate();
   const { user, logout } = useAuth();
   const { isDark, toggleDarkMode } = useDarkMode();
-  const { openCurrentGuide, hasCurrentGuide } = usePageGuide();
+  const { openCurrentGuide, hasCurrentGuide, guideUpdated } = usePageGuide();
   const [searchQuery, setSearchQuery] = useState('');
   const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -138,13 +138,14 @@ export function Navbar({ onMenuClick: _onMenuClick }: NavbarProps) {
           </button>
 
           <button
-            onClick={openCurrentGuide}
+            onClick={() => openCurrentGuide()}
             disabled={!hasCurrentGuide}
-            className="rounded-md p-2 text-[#52627a] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
-            aria-label="Open page guide"
-            title="Open page guide"
+            className="relative rounded-md p-2 text-[#52627a] hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+            aria-label={guideUpdated ? 'Open page guide (updated)' : 'Open page guide'}
+            title={guideUpdated ? 'Page guide updated' : 'Open page guide'}
           >
             <CircleHelp className="h-5 w-5" />
+            {guideUpdated && <span aria-hidden="true" className="absolute right-1 top-1 h-2 w-2 rounded-full bg-blue-600 ring-2 ring-white dark:ring-slate-900" />}
           </button>
 
           <NotificationsBell />

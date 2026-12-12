@@ -1,126 +1,127 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { usePageAccess } from '../../hooks/usePageAccess';
-import { PageGuideModal } from './PageGuideModal';
-import { resolveGuide, selectVisibleSections, type GuideDefinition } from './guideRegistry';
+import { roleLabel } from '../../utils/roleLabels';
+import { guideRoute } from './guideRoutes';
+import type { GuideSnapshot, GuideTarget } from './guideTypes';
+import type { GuideDefinition, GuideSection } from './guideRegistry';
 
+const PageGuideModal = lazy(() => import('./PageGuideModal').then((m) => ({ default: m.PageGuideModal })));
+const GuideHighlight = lazy(() => import('./GuideHighlight').then((m) => ({ default: m.GuideHighlight })));
 const STORAGE_PREFIX = 'dms.pageGuides.seen.';
-
 interface PageGuideContextValue {
-  openCurrentGuide: () => void;
+  openCurrentGuide: (section?: string) => void;
   hasCurrentGuide: boolean;
+  guideUpdated: boolean;
+  publish: (snapshot: GuideSnapshot | null) => void;
+  setSupportEmail: (email: string | undefined) => void;
 }
 const PageGuideContext = createContext<PageGuideContextValue | null>(null);
+const noop = () => {};
+const fallback: PageGuideContextValue = { openCurrentGuide: noop, hasCurrentGuide: false, guideUpdated: false, publish: noop, setSupportEmail: noop };
 
-function storageKey(userId: string) {
-  return `${STORAGE_PREFIX}${userId}`;
-}
-function readSeenVersions(userId: string): Record<string, number> {
+function readSeen(userId: string): Record<string, number> {
   try {
-    const raw = window.localStorage.getItem(storageKey(userId));
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_PREFIX + userId) || '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed).filter(([, value]) => typeof value === 'number' && Number.isFinite(value)),
-    ) as Record<string, number>;
-  } catch {
-    return {};
-  }
+    return Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'number' && Number.isFinite(value)));
+  } catch { return {}; }
 }
-
-function markSeen(userId: string, guide: GuideDefinition) {
-  try {
-    const seen = readSeenVersions(userId);
-    seen[guide.key] = Math.max(seen[guide.key] ?? 0, guide.version);
-    window.localStorage.setItem(storageKey(userId), JSON.stringify(seen));
-  } catch {
-    // Storage-disabled browsers retain the session behavior without breaking the app.
-  }
+function saveSeen(userId: string, key: string, version: number) {
+  try { const seen = readSeen(userId); seen[key] = Math.max(seen[key] ?? 0, version); localStorage.setItem(STORAGE_PREFIX + userId, JSON.stringify(seen)); } catch { /* storage can be disabled */ }
 }
-
-function canUserSeeGuide(guide: GuideDefinition, access: ReturnType<typeof usePageAccess>): boolean {
-  if (!guide.enabled || guide.commonSections.length === 0 || access === null) return false;
-  return !guide.requiredAccess || access[guide.requiredAccess] === true;
+export function supportContact(email?: string): string {
+  const value = email?.trim() ?? '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && !/(^|@|\.)example\.(com|org|net)$/i.test(value) && !/placeholder|your.?email|test@/i.test(value) ? value : 'your DMS administrator';
 }
 
 export function PageGuideProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { user } = useAuth();
   const access = usePageAccess();
-  const routeGuide = useMemo(() => resolveGuide(location.pathname), [location.pathname]);
-  const currentGuide = routeGuide && canUserSeeGuide(routeGuide, access) ? routeGuide : null;
-  const visibleSections = useMemo(
-    () => currentGuide && access ? selectVisibleSections(currentGuide, access) : [],
-    [currentGuide, access],
-  );
+  const route = useMemo(() => guideRoute(location.pathname), [location.pathname]);
+  const denied = !!route && access !== null && (!!route.access && !access[route.access] || !!route.additionalAccess && !access[route.additionalAccess]);
+  const hasCurrentGuide = !!route && access !== null && (denied || !!route.available);
+  const [snapshot, setSnapshot] = useState<GuideSnapshot | null>(null);
+  const [email, setEmail] = useState<string>();
   const [open, setOpen] = useState(false);
-  const [activeGuide, setActiveGuide] = useState<GuideDefinition | null>(null);
-  const [openedAutomatically, setOpenedAutomatically] = useState(false);
-  const lastEvaluatedIdentity = useRef<string | null>(null);
+  const [, setSeenRevision] = useState(0);
+  const [section, setSection] = useState<string>();
+  const [legacy, setLegacy] = useState<{ guide: GuideDefinition; sections: GuideSection[] } | null>(null);
+  const [liveBuilder, setLiveBuilder] = useState<typeof import('./remindersGuide').remindersSections>();
+  const [highlight, setHighlight] = useState<{ target: GuideTarget; label: string; buttonKey: string; sectionId: string; scrollTop: number } | null>(null);
+  const [restore, setRestore] = useState<{ buttonKey: string; scrollTop: number }>();
+  const opener = useRef<HTMLElement | null>(null);
+  const identity = useRef('');
+  const support = supportContact(email);
+  const publish = useCallback((next: GuideSnapshot | null) => setSnapshot(next), []);
+  const setSupportEmail = useCallback((next: string | undefined) => setEmail(next), []);
+  const seen = user && route ? readSeen(user.userId)[route.key] ?? 0 : 0;
+  // Recompute after the guide is acknowledged without storing page state.
+  const guideUpdated = !!route && seen > 0 && seen < route.version;
 
   useEffect(() => {
-    if (!currentGuide || !user || access === null) {
-      lastEvaluatedIdentity.current = null;
-      setOpen(false);
-      setActiveGuide(null);
-      setOpenedAutomatically(false);
-      return;
-    }
+    setOpen(false); setHighlight(null); setSection(undefined); setLegacy(null); setLiveBuilder(undefined);
+    if (!route || !route.available || denied || !user || access === null) return;
+    const key = `${user.userId}:${route.key}`;
+    if (identity.current === key) return;
+    identity.current = key;
+    if (!readSeen(user.userId)[route.key]) { opener.current = document.activeElement as HTMLElement; setOpen(true); }
+  }, [location.pathname, route, user, access, denied]);
 
-    const identity = `${user.userId}:${currentGuide.key}:${currentGuide.version}`;
-    if (lastEvaluatedIdentity.current === identity) return;
-    lastEvaluatedIdentity.current = identity;
-
-    const seen = readSeenVersions(user.userId);
-    if ((seen[currentGuide.key] ?? 0) < currentGuide.version) {
-      setActiveGuide(currentGuide);
-      setOpenedAutomatically(true);
-      setOpen(true);
+  useEffect(() => {
+    if (!open || !route || denied) return;
+    let cancelled = false;
+    if (route.key === 'reminders') {
+      import('./remindersGuide').then((module) => { if (!cancelled) setLiveBuilder(() => module.remindersSections); });
     } else {
-      setOpen(false);
-      setActiveGuide(null);
-      setOpenedAutomatically(false);
+      import('./guideRegistry').then((module) => {
+        if (cancelled || !access) return;
+        const guide = module.guideRegistry.find((item) => item.key === route.key);
+        if (guide) setLegacy({ guide, sections: module.selectVisibleSections(guide, access) });
+      });
     }
-  }, [access, currentGuide, user]);
+    return () => { cancelled = true; };
+  }, [open, route, access, denied]);
 
-  const closeGuide = useCallback(() => {
-    if (openedAutomatically && activeGuide && user) markSeen(user.userId, activeGuide);
+  const openCurrentGuide = useCallback((targetSection?: string) => {
+    if (!hasCurrentGuide) return;
+    opener.current = document.activeElement as HTMLElement;
+    setSection(targetSection); setOpen(true);
+  }, [hasCurrentGuide]);
+  const close = useCallback((restoreFocus = true) => {
+    if (user && route && !denied) { saveSeen(user.userId, route.key, route.version); setSeenRevision((n) => n + 1); }
+    setOpen(false); setHighlight(null);
+    if (restoreFocus) window.setTimeout(() => opener.current?.focus(), 0);
+  }, [user, route, denied]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const element = event.target as HTMLElement | null;
+      if (event.key !== '?' || event.ctrlKey || event.altKey || event.metaKey || element?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element?.tagName ?? '')) return;
+      if (!open && !highlight && hasCurrentGuide) { event.preventDefault(); openCurrentGuide(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, highlight, hasCurrentGuide, openCurrentGuide]);
+  const value = useMemo(() => ({ openCurrentGuide, hasCurrentGuide, guideUpdated, publish, setSupportEmail }), [openCurrentGuide, hasCurrentGuide, guideUpdated, publish, setSupportEmail]);
+  const liveSections = denied && route ? [{ id: 'denied', title: route.title, paragraphs: [`You do not have access to ${route.title}. Contact ${support}.`] }] : liveBuilder?.(snapshot, support);
+  const startHighlight = (target: GuideTarget, label: string, button: HTMLElement | null) => {
+    const sectionId = button?.closest('section')?.id.replace('page-guide-section-', '') || 'right-now';
+    setSection(sectionId);
+    setHighlight({ target, label, buttonKey: button?.dataset.guideShow || '', sectionId, scrollTop: button?.closest('[data-guide-scroll]')?.scrollTop || 0 });
     setOpen(false);
-    setOpenedAutomatically(false);
-  }, [activeGuide, openedAutomatically, user]);
-
-  const openCurrentGuide = useCallback(() => {
-    if (!currentGuide) return;
-    setActiveGuide(currentGuide);
-    setOpenedAutomatically(false);
-    setOpen(true);
-  }, [currentGuide]);
-
-  const value = useMemo<PageGuideContextValue>(() => ({
-    openCurrentGuide,
-    hasCurrentGuide: currentGuide !== null,
-  }), [currentGuide, openCurrentGuide]);
-
-  const modalSections = activeGuide?.key === currentGuide?.key ? visibleSections : [];
-
-  return (
-    <PageGuideContext.Provider value={value}>
-      {children}
-      <PageGuideModal
-        open={open && activeGuide !== null && modalSections.length > 0}
-        guide={activeGuide}
-        sections={modalSections}
-        onClose={closeGuide}
-        onGotIt={closeGuide}
-      />
-    </PageGuideContext.Provider>
-  );
+  };
+  return <PageGuideContext.Provider value={value}>
+    {children}
+    <Suspense fallback={null}>
+      {open && route && <PageGuideModal open title={denied ? 'Access denied' : `${route.title} Guide`} role={roleLabel(user?.role ?? 'No Access')} support={support} denied={denied} sections={liveSections ?? legacy?.sections ?? []} loading={!denied && !liveSections && !legacy} restore={restore} initialSection={section ?? (snapshot?.page === 'reminders' && snapshot.state.dialog === 'create' ? 'create' : snapshot?.page === 'reminders' && snapshot.state.dialog === 'details' ? 'details' : snapshot?.page === 'reminders' && snapshot.state.total > 0 && snapshot.state.shown === 0 ? 'troubleshooting' : undefined)} onClose={() => { setRestore(undefined); close(); }} onHighlight={startHighlight} />}
+      {highlight && <GuideHighlight target={highlight.target} label={highlight.label} onBack={() => { setRestore({ buttonKey: highlight.buttonKey, scrollTop: highlight.scrollTop }); setSection(highlight.sectionId); setHighlight(null); setOpen(true); }} onDone={(clicked) => close(!clicked)} />}
+    </Suspense>
+  </PageGuideContext.Provider>;
 }
-
-export function usePageGuide(): PageGuideContextValue {
-  const context = useContext(PageGuideContext);
-  if (!context) throw new Error('usePageGuide must be used within a PageGuideProvider');
-  return context;
+export function usePageGuide(): PageGuideContextValue { return useContext(PageGuideContext) ?? fallback; }
+export function usePublishGuideState(snapshot: GuideSnapshot) {
+  const { publish } = usePageGuide();
+  useEffect(() => { publish(snapshot); return () => publish(null); }, [publish, snapshot]);
 }
