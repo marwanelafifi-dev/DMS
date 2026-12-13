@@ -86,7 +86,8 @@ public class ReminderService(DmsContext context, AuditService auditService, Noti
                     deliveryAudit: audit);
             }
 
-            if (reminder.ReminderType is "EMAIL" or "BOTH")
+            if ((reminder.ReminderType is "EMAIL" or "BOTH") &&
+                !string.Equals(reminder.Recipient.Role, "Auditor", StringComparison.OrdinalIgnoreCase))
             {
                 var bodyHtml = $"""
                     <p style="margin:0 0 16px;font-size:14px;color:#26334d;">This is a reminder for the following task, due <strong>{dueDateText}</strong>:</p>

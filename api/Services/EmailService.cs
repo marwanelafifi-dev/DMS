@@ -135,7 +135,17 @@ public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration conf
     {
         (bool Success, string? Error) result;
         string? reason;
-        if (!await AreNotificationsEnabledAsync())
+        using var recipientScope = scopeFactory.CreateScope();
+        var recipientContext = recipientScope.ServiceProvider.GetRequiredService<DmsContext>();
+        var normalizedEmail = toEmail.Trim().ToLowerInvariant();
+        var isAuditor = await recipientContext.Users.AsNoTracking().AnyAsync(user =>
+            user.Email.ToLower() == normalizedEmail && user.Role != null && user.Role.ToLower() == "auditor");
+        if (isAuditor && audit.Source is not ("account_welcome" or "password_reset" or "announcement_selected"))
+        {
+            result = (false, "Email notifications are disabled for Auditor accounts");
+            reason = "auditor_email_disabled";
+        }
+        else if (!await AreNotificationsEnabledAsync())
         {
             result = (false, "Email and in-app notifications are globally disabled");
             reason = "notifications_disabled";

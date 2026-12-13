@@ -83,7 +83,7 @@ public class AnnouncementService(
                     .DistinctBy(user => user.Email.Trim(), StringComparer.OrdinalIgnoreCase);
                 foreach (var user in emailRecipients)
                     await emailService.SendAsync(user.Email.Trim(), announcement.Title, html,
-                        new EmailDeliveryAudit(postedById, "announcement", user.UserId, announcement.AnnouncementId));
+                        new EmailDeliveryAudit(postedById, recipientUserIds is { Count: > 0 } ? "announcement_selected" : "announcement", user.UserId, announcement.AnnouncementId));
             }
 
             await auditService.LogAsync(postedById, AuditActions.ANNOUNCEMENT_CREATED, new

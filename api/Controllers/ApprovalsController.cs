@@ -638,7 +638,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 notes = request.Notes,
             });
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review.", workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review."));
 
             await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Manager Review", acceptedDocTitle, r => r.CanViewManagerStage, folderManagersOnly: true));
@@ -731,7 +731,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you"));
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "QA requested a correction on your document", request.Notes));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "QA requested a correction on your document", request.Notes, workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "QA requested a correction on your document", request.Notes));
 
             return Ok(new
@@ -805,7 +805,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 notes = request.Notes,
             });
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release.", workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release."));
 
             await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Final Release", managerApprovedDocTitle, r => r.CanViewFinalReleaseStage));
@@ -897,7 +897,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you"));
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected by the Manager", request.RejectionReason));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected by the Manager", request.RejectionReason, workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was rejected by the Manager", request.RejectionReason));
 
             return Ok(new
@@ -1021,7 +1021,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 reason = rejectionReason,
             });
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(document.DocumentId, userId, "The Manager corrected your document directly", "Now moving to Final Release."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(document.DocumentId, userId, "The Manager corrected your document directly", "Now moving to Final Release.", workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(document.DocumentId, userId, "The Manager corrected your document directly", "Now moving to Final Release."));
             await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, document.DocumentId, "A document is waiting for Final Release", document.Title, r => r.CanViewFinalReleaseStage));
 
@@ -1102,7 +1102,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 sha256Hash = releasedVersion.Sha256Hash,
             });
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released"));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released", workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released"));
 
             return Ok(new
@@ -1159,7 +1159,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.ReleaseNotes = request.ReleaseNotes;
             var title = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => d.Title).FirstOrDefaultAsync();
             await auditService.LogAsync(userId, "QA_ROUTED_TO_VP_APPROVAL", new { approvalId, documentId, notes = request.ReleaseNotes });
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval."));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval.", workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval."));
             await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for VP Approval", title, r => r.CanViewVpApprovalStage, folderVpsOnly: true));
 
@@ -1200,7 +1200,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.VpNotes = request.ReleaseNotes;
             await CompleteOpenTasksForApprovalAsync(approvalId, documentId, userId);
             await auditService.LogAsync(userId, "VP_APPROVED_AND_RELEASED", new { approvalId, documentId, versionId = releasedVersion!.VersionId, notes = request.ReleaseNotes, sha256Hash = releasedVersion.Sha256Hash });
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released after VP approval"));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released after VP approval", workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released after VP approval"));
             return Ok(new { success = true, data = new { approvalDocument.ApprovalId, approvalDocument.DocumentId, approvalDocument.CurrentStage, approvalDocument.Status, approvalDocument.VpNotes } });
         }
@@ -1276,7 +1276,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New correction task assigned to you"));
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected at Final Release", request.RejectionReason));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was rejected at Final Release", request.RejectionReason, workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was rejected at Final Release", request.RejectionReason));
 
             return Ok(new
@@ -1339,7 +1339,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             context.Tasks.Add(task);
             await auditService.LogAsync(userId, "VP_APPROVAL_REJECTED", new { approvalId, documentId, taskId = task.TaskId, reason = request.RejectionReason });
             await NotifyAfterCommitAsync(() => NotifyTaskAssigneeAsync(task, userId, "New VP correction task assigned to you"));
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "VP requested a correction on your document", request.RejectionReason));
+            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "VP requested a correction on your document", request.RejectionReason, workflowNotification: true));
             await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "VP requested a correction on your document", request.RejectionReason));
             return Ok(new { success = true, data = new { approvalDocument.ApprovalId, approvalDocument.DocumentId, approvalDocument.CurrentStage, approvalDocument.Status, approvalDocument.VpNotes, taskId = task.TaskId, taskTitle = task.Title, assignedToId = task.AssignedToId, dueDate = task.DueDate } });
         }

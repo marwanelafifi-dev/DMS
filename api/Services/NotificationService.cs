@@ -16,6 +16,11 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         DmsAuditTrail? entry = null;
         try
         {
+            var isAuditor = await context.Users.AsNoTracking().AnyAsync(user =>
+                user.UserId == notification.UserId && user.Role != null && user.Role.ToLower() == "auditor");
+            if (isAuditor && (!notification.TaskId.HasValue || !await context.Tasks.AsNoTracking().AnyAsync(task =>
+                task.TaskId == notification.TaskId.Value && task.ManagerId == notification.UserId)))
+                return false;
             var recipientName = await context.Users.AsNoTracking()
                 .Where(user => user.UserId == notification.UserId)
                 .Select(user => user.FullName)
@@ -106,7 +111,8 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         bool includeActor = false,
         bool sendEmail = true,
         EmailDeliveryAudit? deliveryAudit = null,
-        bool reviewActionRequired = false)
+        bool reviewActionRequired = false,
+        bool workflowNotification = false)
     {
         if (!await emailService.AreNotificationsEnabledAsync())
             return false;
@@ -160,6 +166,10 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         // (EmailService.SendAsync's own no-op-on-unconfigured behavior),
         // exactly like every other outbound email in this app.
         if (!sendEmail)
+            return inAppSent;
+
+        if ((taskId.HasValue || workflowNotification) && await context.Users.AsNoTracking()
+            .AnyAsync(u => u.UserId == recipientUserId && u.Role != null && u.Role.ToLower() == "auditor"))
             return inAppSent;
 
         if (documentId.HasValue)
@@ -321,7 +331,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
     // Looks up the document's owner and notifies them, skipping silently if
     // the document/owner can't be resolved — a notification failing to send
     // should never block the actual action that triggered it.
-    public async Task NotifyDocumentOwnerAsync(Guid documentId, Guid actorUserId, string title, string? body = null)
+    public async Task NotifyDocumentOwnerAsync(Guid documentId, Guid actorUserId, string title, string? body = null, bool workflowNotification = false)
     {
         try
         {
@@ -331,7 +341,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 .FirstOrDefaultAsync();
 
             if (ownerId.HasValue)
-                await NotifyAsync(ownerId.Value, actorUserId, title, body, documentId);
+                await NotifyAsync(ownerId.Value, actorUserId, title, body, documentId, workflowNotification: workflowNotification);
         }
         catch (Exception ex)
         {
@@ -364,7 +374,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 .FirstOrDefaultAsync();
 
             if (submitterId.HasValue && submitterId.Value != document.OwnerId)
-                await NotifyAsync(submitterId.Value, actorUserId, title, body, documentId);
+                await NotifyAsync(submitterId.Value, actorUserId, title, body, documentId, workflowNotification: true);
         }
         catch (Exception ex)
         {
@@ -425,6 +435,6 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         }
 
         foreach (var reviewerId in reviewerIds)
-            await NotifyAsync(reviewerId, actorUserId, title, body, documentId: documentId, reviewActionRequired: actionReviewerIds.Contains(reviewerId));
+            await NotifyAsync(reviewerId, actorUserId, title, body, documentId: documentId, reviewActionRequired: actionReviewerIds.Contains(reviewerId), workflowNotification: true);
     }
 }
