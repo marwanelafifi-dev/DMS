@@ -1113,10 +1113,6 @@ export function DocumentPreview({ document, folders, onNavigateToFolder, onClose
                 <p className="font-medium text-[#34425b] dark:text-slate-200">Size</p>
                 <p>{formatFileSize(document.fileSize)}</p>
               </div>
-              <div>
-                <p className="font-medium text-[#34425b] dark:text-slate-200">Status</p>
-                <p><span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${statusStyles[document.status]}`}>{statusLabels[document.status]}</span></p>
-              </div>
               {document.versionLabel && (
                 <div>
                   <p className="font-medium text-[#34425b] dark:text-slate-200">Version</p>
