@@ -195,7 +195,7 @@ public class DocumentsController(
             var currentVersionIds = documents.Where(d => d.CurrentVersionId.HasValue).Select(d => d.CurrentVersionId!.Value).ToList();
             var approvalsByVersionId = await context.ApprovalDocuments
                 .Where(ad => currentVersionIds.Contains(ad.VersionId))
-                .Select(ad => new { ad.VersionId, ad.CurrentStage, ad.Status, ad.CreatedAt })
+                .Select(ad => new { ad.VersionId, ad.ApprovalId, ad.CurrentStage, ad.Status, ad.CreatedAt })
                 .ToListAsync();
             var latestApprovalByVersionId = approvalsByVersionId
                 .GroupBy(a => a.VersionId)
@@ -252,6 +252,7 @@ public class DocumentsController(
                 EvidenceTargetFileNames = evidenceTargetFileNamesByDocument.GetValueOrDefault(d.DocumentId, Array.Empty<string>()),
                 ApprovalStage = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval) ? approval.CurrentStage : null,
                 ApprovalStatus = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval2) ? approval2.Status : null,
+                ApprovalId = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval3) ? (Guid?)approval3.ApprovalId : null,
             }).ToList();
 
             logger.LogInformation("Retrieved {Count} documents", documentsWithStage.Count);
@@ -311,6 +312,7 @@ public class DocumentsController(
 
             string? approvalStage = null;
             string? approvalStatus = null;
+            Guid? approvalId = null;
             if (currentVersion != null)
             {
                 var latestApproval = await context.ApprovalDocuments
@@ -319,6 +321,7 @@ public class DocumentsController(
                     .FirstOrDefaultAsync();
                 approvalStage = latestApproval?.CurrentStage;
                 approvalStatus = latestApproval?.Status;
+                approvalId = latestApproval?.ApprovalId;
             }
 
             string? evidenceStandard = null;
@@ -404,6 +407,7 @@ public class DocumentsController(
                     VersionCount = versions.Count,
                     ApprovalStage = approvalStage,
                     ApprovalStatus = approvalStatus,
+                    ApprovalId = approvalId,
                     document.CreatedAt,
                     document.UpdatedAt
                 }

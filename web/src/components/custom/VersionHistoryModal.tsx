@@ -118,6 +118,19 @@ export function VersionHistoryModal({ documentId, fileName, currentVersionId, on
     setBusyVersionId(versionId);
     setActiveSheetIndex(0);
     try {
+      const listedFileName = versions.find((version) => version.versionId === versionId)?.fileName ?? '';
+      const listedExtension = listedFileName.split('.').pop()?.toLowerCase() ?? '';
+      if (OFFICE_PDF_EXTENSIONS.has(listedExtension)) {
+        try {
+          const pdfBlob = await apiClient.getDocumentPreview(documentId, versionId);
+          const url = URL.createObjectURL(pdfBlob);
+          reviewObjectUrlRef.current = url;
+          setReviewing({ versionLabel, content: { kind: 'pdf', url } });
+          return;
+        } catch {
+          // Try the original file and client-side conversion as a fallback.
+        }
+      }
       const { blob, fileName: versionFileName } = await apiClient.getDocumentFile(documentId, versionId);
       const extension = versionFileName.split('.').pop()?.toLowerCase() ?? '';
 
@@ -168,8 +181,9 @@ export function VersionHistoryModal({ documentId, fileName, currentVersionId, on
 
       // Unknown format — no in-browser way to render it, fall back to a download.
       await handleDownload(versionId);
-    } catch {
-      showError('Failed to open this version for review');
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : '';
+      showError(detail ? `Failed to open this version for review: ${detail}` : 'Failed to open this version for review');
     } finally {
       setBusyVersionId(null);
     }

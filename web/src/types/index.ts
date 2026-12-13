@@ -65,6 +65,7 @@ export interface Document {
   // only ever says the generic "pending_approval" for the whole review period.
   approvalStage?: 'qa_review' | 'manager_review' | 'final_release' | 'vp_approval' | 'released' | 'rejected' | null;
   approvalStatus?: 'pending' | 'correction_requested' | 'approved' | 'rejected' | null;
+  approvalId?: string | null;
   department?: string;
   category?: string;
   // Present for a currently displayed Evidence version only. Full historic

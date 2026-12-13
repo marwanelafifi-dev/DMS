@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ChevronDown,
@@ -188,6 +189,12 @@ function PreviewFallback({ message, onDownload }: { message?: string; onDownload
 }
 
 export function DocumentPreview({ document, folders, onNavigateToFolder, onClose, onDownload, onCopyLink, onDownloadForEditing, onSubmitForApproval, onForceUnlock, onReindex, onDocumentUpdated }: DocumentPreviewProps) {
+  const navigate = useNavigate();
+  const workflowTabs: Partial<Record<MockLibraryDocument['status'], string>> = {
+    pending_approval: 'qa-queue', qa_review: 'qa-queue', manager_review: 'manager-queue',
+    qa_final_review: 'release-queue', vp_approval: 'vp-queue',
+  };
+  const workflowTab = workflowTabs[document.status];
   const folderAncestry = folders ? folderAncestryById(document.folderId, folders) : [];
   const newVersionInputRef = useRef<HTMLInputElement>(null);
   const [showEditModal, setShowEditModal] = useState(() => hasActiveDocumentEditDraft(document.documentId));
@@ -872,6 +879,17 @@ export function DocumentPreview({ document, folders, onNavigateToFolder, onClose
             <div className="flex flex-shrink-0 items-center gap-2">
               <h2 id="document-preview-title" className="whitespace-nowrap text-base font-semibold leading-5 text-[#283a7a] dark:text-white">{document.fileName}</h2>
               <span className="inline-flex items-center gap-1 rounded bg-[#d8f5e4] px-2 py-0.5 text-xs font-medium text-[#27885a]"><Lock className="h-3 w-3" />View Only</span>
+              <span className={`rounded px-2 py-0.5 text-xs font-medium ${statusStyles[document.status]}`}>Document Status: {statusLabels[document.status]}</span>
+              {workflowTab && (
+                <button type="button" className="rounded bg-[#2f6f9f] px-3 py-1 text-xs font-medium text-white hover:bg-[#24577d]" onClick={() => {
+                  const params = new URLSearchParams({ tab: workflowTab });
+                  if (document.approvalId) {
+                    params.set('approvalId', document.approvalId);
+                    params.set('documentId', document.documentId);
+                  }
+                  navigate(`/approvals?${params.toString()}`);
+                }}>Approve or Reject</button>
+              )}
             </div>
             {folderAncestry.length > 0 && (
               <nav aria-label="Document path" className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-[#718198] dark:text-slate-400">
