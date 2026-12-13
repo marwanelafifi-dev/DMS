@@ -293,6 +293,10 @@ public class DocumentsController(
                     v.IsCheckedOut,
                     v.CheckedOutById,
                     v.CheckedOutAt,
+                    v.ApprovedAt,
+                    ReleasedByName = v.ApprovedById.HasValue
+                        ? context.Users.Where(u => u.UserId == v.ApprovedById.Value).Select(u => u.FullName).FirstOrDefault()
+                        : null,
                     v.CreatedAt
                 })
                 .OrderByDescending(v => v.CreatedAt)

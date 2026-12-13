@@ -326,27 +326,57 @@ export function DocumentList({
     return Object.fromEntries(activeKeys.map((key) => [key, (weights[key] / totalWeight) * 100]));
   }, [visibleColumns, showEvidenceCycle, showEvidenceTargets]);
 
+  const tableRef = useRef<HTMLTableElement>(null);
+  const [columnWidths, setColumnWidths] = useState<Record<string, number> | null>(null);
+  const activeColumnKeys = ['checkbox', 'documentId', 'fileName', 'folder',
+    ...(visibleColumns.has('department') ? ['department'] : []),
+    ...(visibleColumns.has('category') ? ['category'] : []),
+    ...(showEvidenceCycle ? ['cycle'] : []), ...(showEvidenceTargets ? ['evidenceTarget'] : []),
+    ...(['owner', 'modifiedAt', 'tags', 'status'] as const).filter((key) => visibleColumns.has(key)), 'actions'];
+  const columnSignature = activeColumnKeys.join(',');
+  useEffect(() => setColumnWidths(null), [columnSignature]);
+
+  const columnStyle = (key: string) => ({ width: columnWidths ? `${columnWidths[key]}px` : `${columnWidthPercents[key]}%` });
+  const resizeHandle = (key: string, label: string) => (
+    <span role="separator" aria-label={`Resize ${label} column`} aria-orientation="vertical" tabIndex={0}
+      className="absolute inset-y-0 right-0 z-10 w-2 cursor-col-resize touch-none hover:bg-blue-400/40 focus:bg-blue-400/40"
+      onPointerDown={(event) => {
+        event.preventDefault();
+        const headers = tableRef.current?.querySelectorAll('thead th');
+        if (!headers) return;
+        const initial = Object.fromEntries(activeColumnKeys.map((column, index) => [column, headers[index].getBoundingClientRect().width]));
+        const startX = event.clientX;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const target = event.currentTarget;
+        const move = (moveEvent: PointerEvent) => setColumnWidths({ ...initial, [key]: Math.max(60, initial[key] + moveEvent.clientX - startX) });
+        const finish = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', finish); target.removeEventListener('pointercancel', finish); };
+        target.addEventListener('pointermove', move);
+        target.addEventListener('pointerup', finish);
+        target.addEventListener('pointercancel', finish);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const headers = tableRef.current?.querySelectorAll('thead th');
+        if (!headers) return;
+        const widths = Object.fromEntries(activeColumnKeys.map((column, index) => [column, headers[index].getBoundingClientRect().width]));
+        widths[key] = Math.max(60, widths[key] + (event.key === 'ArrowRight' ? 20 : -20));
+        setColumnWidths(widths);
+      }} />
+  );
+  const resizableHeader = (key: string, label: string, content: React.ReactNode) => (
+    <th className="relative">{content}{resizeHandle(key, label)}</th>
+  );
+
   if (isLoading) {
     return <div className="space-y-2 p-4">{[1, 2, 3, 4].map((item) => <div key={item} className="h-14 animate-pulse rounded bg-slate-100" />)}</div>;
   }
 
   return (
     <div className="w-full overflow-x-auto">
-      <table className="data-table library-document-table w-full min-w-[1100px] table-fixed" aria-label="Documents">
+      <table ref={tableRef} style={columnWidths ? { width: `${Object.values(columnWidths).reduce((sum, width) => sum + width, 0)}px` } : undefined} className="data-table library-document-table w-full min-w-[1100px] table-fixed" aria-label="Documents">
         <colgroup>
-          <col style={{ width: `${columnWidthPercents.checkbox}%` }} />
-          <col style={{ width: `${columnWidthPercents.documentId}%` }} />
-          <col style={{ width: `${columnWidthPercents.fileName}%` }} />
-          <col style={{ width: `${columnWidthPercents.folder}%` }} />
-          {visibleColumns.has('department') && <col style={{ width: `${columnWidthPercents.department}%` }} />}
-          {visibleColumns.has('category') && <col style={{ width: `${columnWidthPercents.category}%` }} />}
-          {showEvidenceCycle && <col style={{ width: `${columnWidthPercents.cycle}%` }} />}
-          {showEvidenceTargets && <col style={{ width: `${columnWidthPercents.evidenceTarget}%` }} />}
-          {visibleColumns.has('owner') && <col style={{ width: `${columnWidthPercents.owner}%` }} />}
-          {visibleColumns.has('modifiedAt') && <col style={{ width: `${columnWidthPercents.modifiedAt}%` }} />}
-          {visibleColumns.has('tags') && <col style={{ width: `${columnWidthPercents.tags}%` }} />}
-          {visibleColumns.has('status') && <col style={{ width: `${columnWidthPercents.status}%` }} />}
-          <col style={{ width: `${columnWidthPercents.actions}%` }} />
+          {activeColumnKeys.map((key) => <col key={key} style={columnStyle(key)} />)}
         </colgroup>
         <thead className="sticky top-0 z-10">
           <tr>
@@ -358,17 +388,17 @@ export function DocumentList({
                 label="Select all visible documents"
               />
             </th>
-            <th>Doc ID</th>
-            <th>{header('File name', 'fileName')}</th>
-            <th>{header('Folder', 'folderName')}</th>
-            {visibleColumns.has('department') && <th>{header('Department', 'department')}</th>}
-            {visibleColumns.has('category') && <th>{header('Category', 'category')}</th>}
-            {showEvidenceCycle && <th>Cycle</th>}
-            {showEvidenceTargets && <th>{header('Supports process', 'evidenceTarget')}</th>}
-            {visibleColumns.has('owner') && <th>{header('Owner', 'owner')}</th>}
-            {visibleColumns.has('modifiedAt') && <th>{header('Modified date', 'modifiedAt')}</th>}
-            {visibleColumns.has('tags') && <th>{header('Tags', 'tags')}</th>}
-            {visibleColumns.has('status') && <th>{header('Status', 'status')}</th>}
+            {resizableHeader('documentId', 'Doc ID', 'Doc ID')}
+            {resizableHeader('fileName', 'File name', header('File name', 'fileName'))}
+            {resizableHeader('folder', 'Folder', header('Folder', 'folderName'))}
+            {visibleColumns.has('department') && resizableHeader('department', 'Department', header('Department', 'department'))}
+            {visibleColumns.has('category') && resizableHeader('category', 'Category', header('Category', 'category'))}
+            {showEvidenceCycle && resizableHeader('cycle', 'Cycle', 'Cycle')}
+            {showEvidenceTargets && resizableHeader('evidenceTarget', 'Supports process', header('Supports process', 'evidenceTarget'))}
+            {visibleColumns.has('owner') && resizableHeader('owner', 'Owner', header('Owner', 'owner'))}
+            {visibleColumns.has('modifiedAt') && resizableHeader('modifiedAt', 'Modified date', header('Modified date', 'modifiedAt'))}
+            {visibleColumns.has('tags') && resizableHeader('tags', 'Tags', header('Tags', 'tags'))}
+            {visibleColumns.has('status') && resizableHeader('status', 'Status', header('Status', 'status'))}
             <th className="text-right">Actions</th>
           </tr>
         </thead>

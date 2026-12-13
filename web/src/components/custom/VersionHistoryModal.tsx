@@ -42,6 +42,9 @@ interface VersionRow {
   fileName: string;
   fileSizeBytes?: number | null;
   createdAt: string;
+  status?: string;
+  releasedByName?: string | null;
+  approvedAt?: string | null;
 }
 
 interface EvidenceCycleAssignment {
@@ -372,6 +375,11 @@ export function VersionHistoryModal({ documentId, fileName, currentVersionId, on
                         {isCurrent && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">Current</span>}
                       </div>
                       <p className="truncate text-xs text-gray-500 dark:text-slate-400">{v.fileName} · {formatFileSize(v.fileSizeBytes ?? 0)} · {formatDateTime(v.createdAt)}</p>
+                      {(v.releasedByName || v.status === 'released') && (
+                        <p className="mt-1 text-xs text-gray-600 dark:text-slate-300">
+                          Released by: <strong>{v.releasedByName || 'Not recorded'}</strong>{v.approvedAt ? ` · ${formatDateTime(v.approvedAt)}` : ''}
+                        </p>
+                      )}
                       {linkedCycles.length > 0 && (
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-medium text-gray-500 dark:text-slate-400">Cycle</span>

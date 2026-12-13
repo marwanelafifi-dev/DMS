@@ -105,7 +105,8 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         Guid? announcementId = null,
         bool includeActor = false,
         bool sendEmail = true,
-        EmailDeliveryAudit? deliveryAudit = null)
+        EmailDeliveryAudit? deliveryAudit = null,
+        bool reviewActionRequired = false)
     {
         if (!await emailService.AreNotificationsEnabledAsync())
             return false;
@@ -162,7 +163,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
             return inAppSent;
 
         if (documentId.HasValue)
-            await SendDocumentEmailAsync(recipientUserId, documentId.Value, title, body, audit);
+            await SendDocumentEmailAsync(recipientUserId, documentId.Value, title, body, audit, reviewActionRequired);
         else if (taskId.HasValue)
             await SendTaskEmailAsync(recipientUserId, taskId.Value, title, body, audit);
         return inAppSent;
@@ -255,7 +256,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
             await NotifyAsync(recipientId, actorUserId, title, body, taskId: taskId);
     }
 
-    private async Task SendDocumentEmailAsync(Guid recipientUserId, Guid documentId, string title, string? body, EmailDeliveryAudit audit)
+    private async Task SendDocumentEmailAsync(Guid recipientUserId, Guid documentId, string title, string? body, EmailDeliveryAudit audit, bool reviewActionRequired)
     {
         try
         {
@@ -274,17 +275,42 @@ public class NotificationService(DmsContext context, EmailService emailService, 
             var portalUrl = (configuration["Google:FrontendRedirectUrl"] ?? "http://localhost:5174/").TrimEnd('/');
             var documentUrl = $"{portalUrl}/documents?preview={documentId}";
 
+            var actionUrl = documentUrl;
+            if (reviewActionRequired)
+            {
+                var approval = await (from d in context.Documents.AsNoTracking()
+                                      join ad in context.ApprovalDocuments.AsNoTracking() on d.CurrentVersionId equals (Guid?)ad.VersionId
+                                      where d.DocumentId == documentId
+                                      orderby ad.CreatedAt descending
+                                      select new { ad.ApprovalId, ad.CurrentStage }).FirstOrDefaultAsync();
+                var tab = approval?.CurrentStage switch
+                {
+                    "qa_review" => "qa-queue",
+                    "manager_review" => "manager-queue",
+                    "final_release" => "release-queue",
+                    "vp_approval" => "vp-queue",
+                    _ => null,
+                };
+                if (approval != null && tab != null)
+                    actionUrl = $"{portalUrl}/approvals?tab={tab}&approvalId={approval.ApprovalId}&documentId={documentId}";
+            }
+
+            var emailTitle = reviewActionRequired
+                ? $"Action required: {title}{(string.IsNullOrWhiteSpace(documentTitle) ? "" : $" — {documentTitle}")}"
+                : title;
+
             var bodyHtml = $"""
                 <p style="margin:0 0 16px;font-size:14px;color:#26334d;">Hello <strong>{System.Net.WebUtility.HtmlEncode(recipient.FullName)}</strong>,</p>
+                {(reviewActionRequired ? $"""<p style="margin:0 0 18px;padding:14px;border-left:4px solid #d97706;background:#fff4d6;color:#713f12;font-size:15px;line-height:1.5;"><strong>Action required for {System.Net.WebUtility.HtmlEncode(recipient.FullName)}</strong><br />Please review <strong>{System.Net.WebUtility.HtmlEncode(documentTitle ?? "this document")}</strong> and approve it or request corrections.</p>""" : "")}
                 <p style="margin:0 0 8px;font-size:14px;color:#26334d;">{System.Net.WebUtility.HtmlEncode(title)}</p>
-                {(string.IsNullOrWhiteSpace(body) ? "" : $"""<p style="margin:0 0 20px;font-size:14px;color:#52627a;">{System.Net.WebUtility.HtmlEncode(body)}</p>""")}
+                {(string.IsNullOrWhiteSpace(body) || body == documentTitle ? "" : $"""<p style="margin:0 0 20px;font-size:14px;color:#52627a;">{System.Net.WebUtility.HtmlEncode(body)}</p>""")}
                 {(string.IsNullOrWhiteSpace(documentTitle) ? "" : $"""<p style="margin:0 0 20px;font-size:13px;color:#718198;">Document: <strong>{System.Net.WebUtility.HtmlEncode(documentTitle)}</strong></p>""")}
-                <a href="{documentUrl}" style="display:inline-block;background:#002E5C;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:10px 20px;border-radius:4px;">
-                  View Document
+                <a href="{System.Net.WebUtility.HtmlEncode(actionUrl)}" style="display:inline-block;background:#002E5C;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:10px 20px;border-radius:4px;">
+                  {(reviewActionRequired ? "Review and decide" : "View Document")}
                 </a>
                 """;
-            var html = EmailService.BuildBrandedHtml(title, "#002E5C", bodyHtml);
-            await emailService.SendAsync(recipient.Email, $"DMS - Si-Ware Systems - {title}", html, audit);
+            var html = EmailService.BuildBrandedHtml(emailTitle, "#002E5C", bodyHtml);
+            await emailService.SendAsync(recipient.Email, $"DMS - Si-Ware Systems - {emailTitle}", html, audit);
         }
         catch (Exception ex)
         {
@@ -369,6 +395,12 @@ public class NotificationService(DmsContext context, EmailService emailService, 
             .Select(u => u.UserId)
             .ToListAsync();
 
+        var actionRoleNames = roles.Where(r => stageFlagSelector(r) && r.CanViewApprovals && (r.CanApprove || r.CanReject))
+            .Select(r => r.Role).ToList();
+        var actionReviewerIds = (await context.Users.AsNoTracking()
+            .Where(u => u.IsActive && u.Role != null && actionRoleNames.Contains(u.Role))
+            .Select(u => u.UserId).ToListAsync()).ToHashSet();
+
         if (folderManagersOnly)
         {
             var folder = await context.Documents.AsNoTracking()
@@ -393,6 +425,6 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         }
 
         foreach (var reviewerId in reviewerIds)
-            await NotifyAsync(reviewerId, actorUserId, title, body, documentId: documentId);
+            await NotifyAsync(reviewerId, actorUserId, title, body, documentId: documentId, reviewActionRequired: actionReviewerIds.Contains(reviewerId));
     }
 }
