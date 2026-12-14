@@ -1737,6 +1737,10 @@ class APIClient {
   }
 
   // Reminders - Additional
+  async updateReminder(reminderId: string, reminderData: { dueDate: string }) {
+    const { data } = await this.client.put<ApiResponse>(`/reminders/${reminderId}`, reminderData);
+    return data;
+  }
   async deleteReminder(reminderId: string) {
     const { data } = await this.client.delete<ApiResponse>(`/reminders/${reminderId}`);
     return data;

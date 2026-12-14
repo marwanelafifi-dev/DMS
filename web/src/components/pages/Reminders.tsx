@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Card, CardBody, Button, Badge } from '../ui';
 import { SkeletonTable } from '../ui/Skeleton';
-import { Bell, CheckCircle2, Clock, Trash2, Plus, X, Search, CircleHelp } from 'lucide-react';
+import { Bell, CheckCircle2, Clock, Trash2, Plus, X, Search, CircleHelp, Pencil } from 'lucide-react';
 import { apiClient, DEV_USER_ID } from '../../utils/api';
 import { useToast } from '../../hooks/useToast';
 import { usePageAccess } from '../../hooks/usePageAccess';
@@ -27,6 +27,8 @@ export function Reminders() {
   const [isLoading, setIsLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
   const [viewingReminder, setViewingReminder] = useState<Reminder | null>(null);
+  const [editingReminder, setEditingReminder] = useState<Reminder | null>(null);
+  const [editSendTime, setEditSendTime] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'sent'>('all');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -111,7 +113,7 @@ export function Reminders() {
 
   const handleCreateReminder = async () => {
     if (!newReminder.taskId || !newReminder.dueDate || !newReminder.recipientId) {
-      showError('Task, recipient, and due date are required');
+      showError('Task, recipient, and send time are required');
       return;
     }
 
@@ -142,7 +144,7 @@ export function Reminders() {
   const handleSendReminder = async (reminderId: string) => {
     try {
       await apiClient.sendReminder(reminderId);
-      showSuccess('Reminder marked as sent');
+      showSuccess('Reminder send attempted');
       await loadReminders();
     } catch (err: any) {
       showError(err.response?.data?.error || 'Failed to send reminder');
@@ -156,6 +158,27 @@ export function Reminders() {
       await loadReminders();
     } catch (err: any) {
       showError(err.response?.data?.error || 'Failed to delete reminder');
+    }
+  };
+
+  const openEdit = (reminder: Reminder) => {
+    const date = new Date(reminder.dueDate);
+    setEditSendTime(new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
+    setEditingReminder(reminder);
+  };
+
+  const saveSendTime = async () => {
+    if (!editingReminder || !editSendTime) return;
+    setIsSubmitting(true);
+    try {
+      await apiClient.updateReminder(editingReminder.reminderId, { dueDate: new Date(editSendTime).toISOString() });
+      setEditingReminder(null);
+      showSuccess('Reminder send time updated');
+      await loadReminders();
+    } catch (err: any) {
+      showError(err.response?.data?.error || 'Failed to update reminder');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -306,21 +329,25 @@ export function Reminders() {
                       <Badge status="default" variant="outline">{reminder.reminderType}</Badge>
                     </div>
                     <p className="text-sm text-gray-600 dark:text-gray-400">
-                      Due: {formatDate(reminder.dueDate)}
+                      Scheduled to send: {formatDate(reminder.dueDate)}
                       {reminder.isSent && reminder.sentAt && ` · Sent ${formatDate(reminder.sentAt)}`}
                     </p>
                     {reminder.recipient?.fullName && <p className="text-sm text-gray-600 dark:text-gray-400">Recipient: {reminder.recipient.fullName}</p>}
                   </div>
 
                   <div className="flex gap-2 flex-shrink-0">
+                    {!reminder.isSent && (access?.canManageAllTasks || reminder.recipientId === DEV_USER_ID) && (
+                      <button type="button" onClick={(e) => { e.stopPropagation(); openEdit(reminder); }} className="p-2 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors" title="Change send time" aria-label={`Change send time for ${reminderLabel(reminder)}`}><Pencil className="w-5 h-5 text-blue-600" /></button>
+                    )}
                     {!reminder.isSent && (
                       <button
                         onClick={(e) => { e.stopPropagation(); handleSendReminder(reminder.reminderId); }}
-                        className="p-2 hover:bg-green-100 dark:hover:bg-green-900/30 rounded transition-colors"
-                        title="Mark as sent"
-                        aria-label={`Mark ${reminderLabel(reminder)} as sent`}
+                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm font-medium text-green-700 hover:bg-green-100 dark:text-green-400 dark:hover:bg-green-900/30"
+                        title="Send now"
+                        aria-label={`Send reminder for ${reminderLabel(reminder)} now`}
                       >
                         <CheckCircle2 className="w-5 h-5 text-green-600" />
+                        Send now
                       </button>
                     )}
                     {canDeleteReminders && (
@@ -412,7 +439,7 @@ export function Reminders() {
               </div>
 
               <div>
-                <label htmlFor="reminder-due" className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Due Date *</label>
+                <label htmlFor="reminder-due" className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Send reminder on *</label>
                 <input
                   data-guide-target={reminderTargets.date}
                   id="reminder-due"
@@ -443,6 +470,19 @@ export function Reminders() {
                   {isSubmitting ? 'Creating...' : 'Create'}
                 </Button>
               </div>
+            </CardBody>
+          </Card>
+        </ModalOverlay>
+      )}
+      {editingReminder && (
+        <ModalOverlay onClose={() => setEditingReminder(null)} className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <Card className="w-full max-w-md">
+            <CardBody className="space-y-4">
+              <h2 className="text-lg font-semibold text-navy-900 dark:text-white">Change reminder send time</h2>
+              <p className="text-sm text-gray-600 dark:text-gray-300">{reminderLabel(editingReminder)}{editingReminder.recipient?.fullName ? ` · ${editingReminder.recipient.fullName}` : ''}</p>
+              <label htmlFor="edit-reminder-time" className="block text-sm font-medium">Send reminder on</label>
+              <input id="edit-reminder-time" type="datetime-local" value={editSendTime} onChange={(event) => setEditSendTime(event.target.value)} className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 dark:border-navy-700 dark:bg-navy-900" />
+              <div className="flex justify-end gap-2"><Button variant="secondary" onClick={() => setEditingReminder(null)} disabled={isSubmitting}>Cancel</Button><Button variant="primary" onClick={saveSendTime} disabled={isSubmitting || !editSendTime}>{isSubmitting ? 'Saving...' : 'Save'}</Button></div>
             </CardBody>
           </Card>
         </ModalOverlay>
@@ -491,7 +531,7 @@ export function Reminders() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Due Date</p>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Scheduled to send</p>
                   <p className="text-sm text-navy-900 dark:text-white">{formatDate(viewingReminder.dueDate)}</p>
                 </div>
                 <div>
@@ -509,7 +549,7 @@ export function Reminders() {
               <div className="flex gap-2 justify-end pt-2 border-t border-gray-200 dark:border-navy-700">
                 {!viewingReminder.isSent && (
                   <Button data-guide-target={reminderTargets.send} variant="secondary" onClick={() => { handleSendReminder(viewingReminder.reminderId); setViewingReminder(null); }}>
-                    Mark as Sent
+                    Send now
                   </Button>
                 )}
                 {canDeleteReminders && (

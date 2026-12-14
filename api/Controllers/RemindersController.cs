@@ -2,6 +2,7 @@ using DMS.Api.Data;
 using DMS.Api.Services;
 using Hangfire;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace DMS.Api.Controllers;
 
@@ -96,6 +97,28 @@ public class RemindersController(ReminderService reminderService, DmsContext con
     }
 
     // DELETE /api/reminders/{id} — delete a reminder
+    [HttpPut("{id}")]
+    public async Task<ActionResult<object>> UpdateReminder(Guid id, [FromBody] UpdateReminderRequest req, [FromServices] AuditService auditService)
+    {
+        var userId = GetCurrentUserId();
+        var role = await GetPageAccessRoleAsync(context, userId);
+        var existing = await context.Reminders.AsNoTracking().FirstOrDefaultAsync(r => r.ReminderId == id);
+        if (existing == null) return NotFound(new { success = false, error = "Reminder not found" });
+        if (existing.RecipientId != userId && role?.CanManageAllTasks != true)
+            return StatusCode(403, new { success = false, error = "You do not have permission to edit this reminder" });
+        if (existing.IsSent) return Conflict(new { success = false, error = "Sent reminders cannot be edited" });
+        if (req.DueDate.ToUniversalTime() <= DateTime.UtcNow)
+            return BadRequest(new { success = false, error = "Choose a future date and time" });
+        if (!await context.Tasks.AnyAsync(t => t.TaskId == existing.TaskId && t.Status.ToLower() != "completed" && t.Status.ToLower() != "done"))
+            return BadRequest(new { success = false, error = "A completed task cannot receive a reminder" });
+        var count = await context.Reminders.Where(r => r.ReminderId == id && !r.IsSent && r.DueDate == existing.DueDate && r.SentAt == existing.SentAt && r.RecipientId == existing.RecipientId && r.ReminderType == existing.ReminderType && r.Recurrence == existing.Recurrence)
+            .ExecuteUpdateAsync(update => update.SetProperty(r => r.DueDate, req.DueDate.ToUniversalTime()));
+        if (count == 0) return Conflict(new { success = false, error = "The reminder changed or was sent. Refresh and try again." });
+        await auditService.LogAsync(userId, "REMINDER_UPDATED", new { ReminderId = id, existing.TaskId, existing.RecipientId, OldDueDate = existing.DueDate, DueDate = req.DueDate.ToUniversalTime() });
+        return Ok(new { success = true });
+    }
+
+    // DELETE /api/reminders/{id} — delete a reminder
     [HttpDelete("{id}")]
     public async Task<ActionResult<object>> DeleteReminder(Guid id)
     {
@@ -172,3 +195,5 @@ public record CreateReminderRequest(
     DateTime DueDate,
     string Recurrence = "once"
 );
+
+public record UpdateReminderRequest(DateTime DueDate);

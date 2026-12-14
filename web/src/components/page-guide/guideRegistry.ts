@@ -625,7 +625,7 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'viewing-reminder-details',
         title: 'Viewing reminder details',
         paragraphs: [
-          'The Reminder Details dialog can display Reminder status, Delivery type, Task title, Task description, Task status, Recipient, Due Date, and Created date.',
+          'The Reminder Details dialog can display reminder status, delivery type, task, recipient, scheduled send time, and creation date.',
         ],
         when: () => true,
       },
@@ -634,7 +634,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'Creating a reminder',
         paragraphs: [
           'If New Reminder is available to your account, selecting it opens the Create New Reminder dialog.',
-          'Required fields include Task, Remind / recipient, Delivery, and Due Date. The Remind field is separate from Task; verify the intended recipient before creating the reminder.',
+          'Required fields include Task, Remind / recipient, Delivery, and Send reminder on. Verify the intended recipient before creating the reminder.',
         ],
         bullets: ['Cancel', 'Create'],
         when: () => true,
@@ -644,7 +644,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'Reminder delivery',
         paragraphs: [
           'APP sends an in-app notification. EMAIL sends by email. BOTH uses both delivery channels.',
-          'The Due Date determines when the reminder is due. A future-dated reminder is scheduled for that date/time; a reminder whose due date/time has already arrived may be sent immediately.',
+          'Send reminder on determines when the reminder is sent. A time that has already passed may send immediately. Pending reminders can be rescheduled using the pencil button.',
         ],
         bullets: ['APP', 'EMAIL', 'BOTH'],
         when: () => true,
@@ -661,14 +661,14 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'reminder-actions-with-delete',
         title: 'Reminder actions',
         paragraphs: ['Available actions depend on your assigned access.'],
-        bullets: ['Mark as Sent', 'Delete', 'Close'],
+        bullets: ['Send now', 'Delete', 'Close'],
         when: (access) => access.canDeleteReminders,
       },
       {
         id: 'reminder-actions-without-delete',
         title: 'Reminder actions',
         paragraphs: ['Available actions depend on your assigned access.'],
-        bullets: ['Mark as Sent', 'Close'],
+        bullets: ['Send now', 'Close'],
         when: (access) => !access.canDeleteReminders,
       },
     ],
