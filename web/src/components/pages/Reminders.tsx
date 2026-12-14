@@ -164,7 +164,7 @@ export function Reminders() {
 
   const filteredReminders = reminders.filter((reminder) => {
     const query = searchQuery.trim().toLowerCase();
-    const matchesSearch = query === '' || reminderLabel(reminder).toLowerCase().includes(query);
+    const matchesSearch = query === '' || reminderLabel(reminder).toLowerCase().includes(query) || (reminder.recipient?.fullName ?? '').toLowerCase().includes(query);
     const matchesStatus =
       filterStatus === 'all' ||
       (filterStatus === 'pending' && !reminder.isSent) ||
@@ -309,6 +309,7 @@ export function Reminders() {
                       Due: {formatDate(reminder.dueDate)}
                       {reminder.isSent && reminder.sentAt && ` · Sent ${formatDate(reminder.sentAt)}`}
                     </p>
+                    {reminder.recipient?.fullName && <p className="text-sm text-gray-600 dark:text-gray-400">Recipient: {reminder.recipient.fullName}</p>}
                   </div>
 
                   <div className="flex gap-2 flex-shrink-0">

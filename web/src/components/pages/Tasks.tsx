@@ -766,7 +766,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   }, [focusedPcar?.taskId]);
 
   // A task spawned by a real QA/Manager rejection (approvalId set) is
-  // already governed by the Document Workflow itself — qa-final-release
+  // already governed by the Approvals itself — qa-final-release
   // auto-completes it the moment the underlying document is actually
   // released (see ApprovalsController), independent of anything on this
   // page. Running it through a SECOND, separate "Submit for approval" / QA
@@ -778,7 +778,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   const isApprovalLinked = focusedIsPcar && !!focusedPcar?.approvalId;
 
   // Per explicit request, any self-filed PCAR with a linked document at all
-  // (not only one spawned by a real Document Workflow rejection) must have
+  // (not only one spawned by a real Approvals rejection) must have
   // the corrected file re-uploaded before Submit is allowed — reverted from
   // an earlier session's narrower approvalId-only check, which let a
   // self-filed PCAR referencing a document close out without the file ever
@@ -909,7 +909,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     }
   };
 
-  // For a correction task tied to a real Document Workflow approval, RCA/
+  // For a correction task tied to a real Approvals approval, RCA/
   // Correction/Preventive text is documentation only — no separate reviewer
   // decision happens here, so this just saves the fields without touching
   // status. The task itself closes automatically when the document is
@@ -1316,7 +1316,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 {isWorkflowCorrection && (
                   <div className="mt-4 grid gap-2 rounded-[4px] border border-[#dbe2ec] bg-[#f8fafc] p-3 text-xs text-[#52627a] dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300 sm:grid-cols-3">
                     <span><strong className="text-[#26334d] dark:text-white">Requested by:</strong> {getSubmittedByName(focusedPcar) ?? 'Workflow reviewer'}</span>
-                    <span><strong className="text-[#26334d] dark:text-white">Workflow phase:</strong> {workflowStageLabel[focusedPcar.workflowStage ?? ''] ?? 'Document Workflow'}</span>
+                    <span><strong className="text-[#26334d] dark:text-white">Workflow phase:</strong> {workflowStageLabel[focusedPcar.workflowStage ?? ''] ?? 'Approvals'}</span>
                     <span><strong className="text-[#26334d] dark:text-white">Document ID:</strong> {allLinkedItems.documents.find((document) => document.documentId === focusedPcar.documentId)?.originalDocumentId ?? 'Not set'}</span>
                   </div>
                 )}
@@ -1492,13 +1492,13 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
               <>
                 <Card>
                   <CardBody className="p-5">
-                    <h2 className="section-heading">Document Workflow</h2>
+                    <h2 className="section-heading">Approvals</h2>
                     <div className="mt-4 flex items-center gap-2 text-sm text-[#52627a] dark:text-slate-300">
                       <span className={`h-2.5 w-2.5 rounded-full ${focusedPcar.status === 'done' ? 'bg-[#3aa66a]' : 'bg-[#efb514]'}`} />
                       {focusedPcar.status === 'done' ? 'Closed — document was released' : 'Tracked via the linked document’s own QA/Manager review'}
                     </div>
                     <p className="mt-3 text-xs text-[#94a3b8] dark:text-slate-400">
-                      This corrective action was raised from a real rejection in Document Workflow — it isn't a separate approval. It closes automatically once that document reaches Final Release.
+                      This corrective action was raised from a real rejection in Approvals — it isn't a separate approval. It closes automatically once that document reaches Final Release.
                     </p>
                   </CardBody>
                 </Card>
@@ -1601,13 +1601,13 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
               <>
                 <Card>
                   <CardBody className="p-5">
-                    <h2 className="section-heading">{isWorkflowCorrection ? 'Document Workflow' : 'Task Status'}</h2>
+                    <h2 className="section-heading">{isWorkflowCorrection ? 'Approvals' : 'Task Status'}</h2>
                     <div className="mt-4 flex items-center gap-2 text-sm text-[#52627a] dark:text-slate-300">
                       <span className={`h-2.5 w-2.5 rounded-full ${focusedPcar.status === 'completed' || focusedPcar.status === 'done' ? 'bg-[#3aa66a]' : 'bg-[#cbd5e3]'}`} />
                       {workflowCorrectionCompleted
                         ? 'Updated file submitted for review'
                         : isWorkflowCorrection
-                          ? `Correction requested - ${workflowStageLabel[focusedPcar.workflowStage ?? ''] ?? 'Document Workflow'}`
+                          ? `Correction requested - ${workflowStageLabel[focusedPcar.workflowStage ?? ''] ?? 'Approvals'}`
                           : focusedPcar.status === 'completed' || focusedPcar.status === 'done' ? 'Completed' : 'Open'}
                     </div>
                     {focusedPcar.completedAt && <p className="mt-2 text-xs text-[#94a3b8] dark:text-slate-400">Completed on {formatDateTime(focusedPcar.completedAt)}</p>}

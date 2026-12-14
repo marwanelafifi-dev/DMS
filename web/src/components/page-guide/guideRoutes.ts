@@ -4,7 +4,7 @@ export interface GuideRoute { path: string; key: string; title: string; version:
 export const guideRoutes: GuideRoute[] = [
   { path: '/', key: 'dashboard', title: 'Dashboard', version: 4, access: 'canViewDashboard', available: true },
   { path: '/documents', key: 'documents', title: 'Document Library', version: 3, access: 'canViewDocumentLibrary', available: true },
-  { path: '/approvals', key: 'document-workflow', title: 'Document Workflow', version: 3, access: 'canViewApprovals', available: true },
+  { path: '/approvals', key: 'document-workflow', title: 'Approvals', version: 3, access: 'canViewApprovals', available: true },
   { path: '/tasks', key: 'tasks', title: 'Tasks (Internal Use)', version: 3, access: 'canViewTasks', available: true },
   { path: '/pcars', key: 'pcar', title: 'PCAR (Auditor Findings)', version: 5, access: 'canViewPcar', available: true },
   { path: '/reminders', key: 'reminders', title: 'Reminders', version: 2, access: 'canViewReminders', available: true },

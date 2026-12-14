@@ -16,7 +16,8 @@ public class RemindersController(ReminderService reminderService, DmsContext con
         try
         {
             var userId = GetCurrentUserId();
-            var reminders = await reminderService.GetUserRemindersAsync(userId);
+            var role = await GetPageAccessRoleAsync(context, userId);
+            var reminders = await reminderService.GetUserRemindersAsync(userId, role?.CanViewAllTasks == true || role?.CanManageAllTasks == true);
 
             logger.LogInformation("Retrieved {Count} reminders for user {UserId}", reminders.Count, userId);
 

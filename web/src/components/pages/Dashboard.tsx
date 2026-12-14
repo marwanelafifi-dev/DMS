@@ -26,9 +26,9 @@ interface AnnouncementSummary {
   recipientCount?: number;
 }
 
-// One document from a real Document Workflow stage queue — built straight
+// One document from a real Approvals stage queue — built straight
 // from the same qa-review-queue/manager-review-queue/final-release-queue
-// endpoints the actual Document Workflow page uses, not the old, disconnected
+// endpoints the actual Approvals page uses, not the old, disconnected
 // "any document with status pending_approval" legacy endpoint this used to
 // call, whose fabricated approvalId (= documentId) didn't match any real
 // approval record, so it could never deep-link into the queue it came from.
@@ -381,7 +381,7 @@ export function Dashboard() {
                 <button onClick={() => navigate('/approvals')} className="text-xs font-medium text-[#3f8bca] hover:underline">View all</button>
               </div>
               <div className="mt-3 space-y-2">
-                {approvalLoadFailed && <p className="px-1 py-2 text-sm text-red-700 dark:text-red-300">Some approval queues could not be loaded. Open Document Workflow to retry.</p>}
+                {approvalLoadFailed && <p className="px-1 py-2 text-sm text-red-700 dark:text-red-300">Some approval queues could not be loaded. Open Approvals to retry.</p>}
                 {!approvalLoadFailed && approvalsForMe.length === 0 && (
                   <p className="px-1 py-4 text-sm text-[#718198]">Nothing waiting on your review.</p>
                 )}

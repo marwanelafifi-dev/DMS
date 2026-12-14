@@ -290,7 +290,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'Submitting to workflow',
         paragraphs: [
           'Where permitted, Submit for Approval is available from the document preview when applicable. It opens the submission review dialog; review the document and submission details before proceeding.',
-          'Available controls can include Submit for Approval, Save as Draft, and Cancel. Detailed review stages belong to the Document Workflow page and its own Page Guide.',
+          'Available controls can include Submit for Approval, Save as Draft, and Cancel. Detailed review stages belong to the Approvals page and its own Page Guide.',
         ],
       },
     ],
@@ -300,15 +300,15 @@ export const guideRegistry: GuideDefinition[] = [
   {
     key: 'document-workflow',
     version: 3,
-    title: 'Document Workflow Guide',
+    title: 'Approvals Guide',
     matches: (pathname) => pathname === '/approvals',
     requiredAccess: 'canViewApprovals',
     commonSections: [
       {
         id: 'about-document-workflow',
-        title: 'About Document Workflow',
+        title: 'About Approvals',
         paragraphs: [
-          'The Document Workflow page is used to review and follow controlled documents as they move through the applicable approval stages.',
+          'The Approvals page is used to review and follow controlled documents as they move through the applicable approval stages.',
           'The workflow has four stages: QA Review (Stage 1), Manager Review (Stage 2), Final Quality (Stage 3), and VP Approval (Stage 4). VP Approval is used when Final Quality routes a document to the VP.',
           'The stages and actions available to you depend on assigned access.',
           'Stage visibility and the Can Approve or Can Reject permissions are separate. You also need access to the document’s folder. Manager Review decisions require you to be the folder owner or an assigned manager; VP decisions require you to be an assigned VP reviewer.',
@@ -366,7 +366,7 @@ export const guideRegistry: GuideDefinition[] = [
         ],
         bullets: [
           'Release releases the document without VP Approval.',
-          'Route to VP Approval, then Send to VP Approval, sends the document to the assigned VP reviewers. The folder must have an active assigned VP with Approvals (Document Workflow), VP Approval (Stage 4), Can Approve, and read access to the folder and document.',
+          'Route to VP Approval, then Send to VP Approval, sends the document to the assigned VP reviewers. The folder must have an active assigned VP with Approvals, VP Approval (Stage 4), Can Approve, and read access to the folder and document.',
           'Reject — Assign Correction Task requests a correction. After resubmission, the document returns to Final Quality.',
         ],
         when: (access) => access.canViewFinalReleaseStage,
@@ -415,7 +415,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'Tracking workflow status',
         paragraphs: [
           'The Document Library Status column can show workflow states such as Draft, QA Review, Manager Review, Correction Needed, Final Review, VP Approval, and Released.',
-          'Final Review in Document Library corresponds to Final Quality (Stage 3) in Document Workflow.',
+          'Final Review in Document Library corresponds to Final Quality (Stage 3) in Approvals.',
           'You can also follow information relevant to you through Dashboard areas such as My Submitted Documents, My Tasks, and Awaiting My Approval where applicable.',
         ],
         when: () => true,
@@ -940,7 +940,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'About Roles',
         paragraphs: [
           'The Roles page is used by authorized administrators to define Page & Feature Access for DMS roles.',
-          'A role can control access to DMS pages, Document Workflow stages, task capabilities, folder/file capabilities, reminder and announcement capabilities, and bulk and OCR-related capabilities.',
+          'A role can control access to DMS pages, Approvals stages, task capabilities, folder/file capabilities, reminder and announcement capabilities, and bulk and OCR-related capabilities.',
           'Roles define platform-level capabilities. Folder and document access can still differ separately from the user\'s role.',
         ],
       },
@@ -951,7 +951,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'Understanding role cards',
         paragraphs: [
           'The page displays role cards for built-in roles and custom roles. Built-in roles are shown before custom roles.',
-          'Role cards can display Can see / page-access badges, feature/capability access, and Document Workflow access. If no page access is enabled, a role may show a “No pages” indication.',
+          'Role cards can display Can see / page-access badges, feature/capability access, and Approvals access. If no page access is enabled, a role may show a “No pages” indication.',
         ],
         bullets: ['Built-in roles', 'Custom roles'],
         when: () => true,
@@ -962,25 +962,25 @@ export const guideRegistry: GuideDefinition[] = [
         paragraphs: [
           'Select New Role to create a custom role. Before creating a role, choose a clear role name and review the page access, workflow-stage access, and additional capabilities granted.',
         ],
-        bullets: ['Role Name', 'Page / feature permission checkboxes', 'Document Workflow permission checkboxes'],
+        bullets: ['Role Name', 'Page / feature permission checkboxes', 'Approvals permission checkboxes'],
         when: () => true,
       },
       {
         id: 'page-feature-access',
         title: 'Page & Feature Access',
         paragraphs: [
-          'Role permissions can include access to Dashboard, Document Library, Document Workflow / Approvals, PCAR, Reminders, Admin Panel, and Send Announcements.',
+          'Role permissions can include access to Dashboard, Document Library, Approvals, PCAR, Reminders, Admin Panel, and Send Announcements.',
           'Additional capabilities may include task creation and assignment/reassignment, reminder deletion, folder/file capabilities, bulk actions, OCR re-indexing, and document-version capabilities.',
         ],
         when: () => true,
       },
       {
         id: 'document-workflow-access',
-        title: 'Document Workflow access',
+        title: 'Approvals access',
         paragraphs: [
           'Role configuration separately controls QA Review (Stage 1), Manager Review (Stage 2), Final Release (Stage 3), and VP Approval (Stage 4), as well as Can Approve, Can Reject, and Resolve Document ID. The workflow page calls Stage 3 Final Quality.',
-          'Giving a user access to the Document Workflow page does not necessarily mean they can access every workflow stage.',
-          'For a VP reviewer, enable Approvals (Document Workflow), VP Approval (Stage 4), and Can Approve; enable Can Reject if the reviewer must request corrections. Assign the user as a VP reviewer in Edit Folder. Routing also requires the assigned reviewer to be active and able to read the folder and document.',
+          'Giving a user access to the Approvals page does not necessarily mean they can access every workflow stage.',
+          'For a VP reviewer, enable Approvals, VP Approval (Stage 4), and Can Approve; enable Can Reject if the reviewer must request corrections. Assign the user as a VP reviewer in Edit Folder. Routing also requires the assigned reviewer to be active and able to read the folder and document.',
         ],
         when: () => true,
       },
@@ -988,7 +988,7 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'editing-role',
         title: 'Editing a role',
         paragraphs: [
-          'Edit role allows an administrator to rename the role, update Page & Feature Access, update Document Workflow permissions, and update other supported capability flags.',
+          'Edit role allows an administrator to rename the role, update Page & Feature Access, update Approvals permissions, and update other supported capability flags.',
           'Role changes affect users assigned to that role. Before saving substantial permission changes, review the enabled capabilities carefully.',
         ],
         when: () => true,

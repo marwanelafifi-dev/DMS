@@ -9,6 +9,6 @@ describe('controlled workflow bulk actions', () => {
     expect(screen.getByRole('button', { name: /Reject All/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /Download All/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Delete All/i })).toBeEnabled();
-    expect(screen.getByText(/Approve or request corrections for each document in Document Workflow/)).toBeInTheDocument();
+    expect(screen.getByText(/Approve or request corrections for each document in Approvals/)).toBeInTheDocument();
   });
 });

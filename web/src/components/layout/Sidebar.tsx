@@ -41,7 +41,7 @@ const navItems: Array<{ label: string; path: string; icon: typeof LayoutDashboar
   { label: 'ISO 9001 Workspace', path: '/iso-workspace', icon: Shield, visibleWhen: 'canViewIso9001Workspace' },
   { label: 'ISO 27001 Workspace', path: '/iso27001-readiness', icon: Shield, visibleWhen: 'canViewIso27001Workspace' },
   { label: 'Document Library', path: '/documents', icon: Folder, visibleWhen: 'canViewDocumentLibrary' },
-  { label: 'Document Workflow', path: '/approvals', icon: ClipboardCheck, visibleWhen: 'canViewApprovals' },
+  { label: 'Approvals', path: '/approvals', icon: ClipboardCheck, visibleWhen: 'canViewApprovals' },
   { label: 'Tasks (Internal Use)', path: '/tasks', icon: ClipboardCheck, visibleWhen: 'canViewTasks' },
   { label: 'PCAR (Auditor Findings)', path: '/pcars', icon: FileWarning, visibleWhen: 'canViewPcar' },
   { label: 'Reminders', path: '/reminders', icon: BellRing, visibleWhen: 'canViewReminders' },

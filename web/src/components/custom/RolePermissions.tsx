@@ -38,7 +38,7 @@ const PERMISSION_LABELS: Record<typeof PERMISSION_KEYS[number], string> = {
   canDeleteDocumentVersions: 'Delete Old Document Versions',
   canManageBulkActions: 'Manage Bulk Actions',
   canReindexDocuments: 'Re-index Document OCR',
-  canViewApprovals: 'Approvals (Document Workflow)',
+  canViewApprovals: 'Approvals',
   canViewPcar: 'PCAR / Corrective Action',
   canViewTasks: 'Tasks (Internal Use)',
   canViewAllTasks: 'View All Tasks / PCARs',
@@ -65,7 +65,7 @@ const PERMISSION_LABELS: Record<typeof PERMISSION_KEYS[number], string> = {
   canSendAnnouncements: 'Send Announcements',
 };
 
-// Scopes the Document Workflow page down to individual stage tabs (e.g. Manager
+// Scopes the Approvals page down to individual stage tabs (e.g. Manager
 // only ever needed Stage 2) plus whether this role can actually act — approve
 // or reject — on whichever stage it can see. Deliberately independent of any
 // per-folder role grant or File/Folder Permission override, which govern
@@ -86,7 +86,7 @@ const STAGE_LABELS: Record<typeof STAGE_KEYS[number], string> = {
 
 const ROLE_CARD_DESCRIPTIONS: Record<string, string> = {
   User: 'Everyday access to the Dashboard, Document Library, and Reminders',
-  Manager: 'Everything a User sees, plus the Approvals (Document Workflow) page',
+  Manager: 'Everything a User sees, plus the Approvals page',
   Quality: 'Oversees and manages all Tasks and PCAR findings, including the reminder policy',
   Auditor: 'Views the registers and raises or verifies PCAR audit findings',
   'Full Access': 'Sees every page, including the Admin Panel, and bypasses folder permissions entirely',
@@ -311,7 +311,7 @@ export function RolePermissions() {
                   </div>
                 </div>
                 <div>
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-navy-500">Document Workflow access</p>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-navy-500">Approvals access</p>
                   <div className="flex flex-wrap gap-2">
                     {STAGE_KEYS.map((key) => role[key] ? (
                       <span
@@ -384,7 +384,7 @@ export function RolePermissions() {
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Document Workflow access</label>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Approvals access</label>
                 <div className="grid grid-cols-1 gap-2">
                   {NEW_ROLE_STAGE_FLAGS.map(flag => (
                     <label key={flag.key} className="flex items-center gap-2 cursor-pointer">
@@ -493,7 +493,7 @@ export function RolePermissions() {
                 ))}
               </div>
               <div className="space-y-2 border-t border-gray-200 pt-3 dark:border-navy-700">
-                <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-navy-500">Document Workflow access</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 dark:text-navy-500">Approvals access</p>
                 {STAGE_KEYS.map((key) => (
                   <label key={key} className="flex items-center gap-2 cursor-pointer">
                     <input

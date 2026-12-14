@@ -307,12 +307,12 @@ public class ReminderService(DmsContext context, AuditService auditService, Noti
         }
     }
 
-    public async Task<List<object>> GetUserRemindersAsync(Guid userId)
+    public async Task<List<object>> GetUserRemindersAsync(Guid userId, bool canViewAllTasks = false)
     {
         try
         {
             var reminders = await context.Reminders
-                .Where(r => r.RecipientId == userId)
+                .Where(r => canViewAllTasks || r.RecipientId == userId)
                 .OrderBy(r => r.DueDate)
                 .Select(r => new
                 {
@@ -334,7 +334,7 @@ public class ReminderService(DmsContext context, AuditService auditService, Noti
         catch (Exception ex)
         {
             logger.LogError(ex, "Error getting reminders for user {UserId}", userId);
-            return new List<object>();
+            throw;
         }
     }
 
