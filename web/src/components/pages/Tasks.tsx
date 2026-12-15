@@ -576,6 +576,24 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     return () => { cancelled = true; };
   }, [focusedPcar?.taskId]);
 
+  const [changingDocumentLink, setChangingDocumentLink] = useState(false);
+  const [documentToLink, setDocumentToLink] = useState('');
+  const changeDocumentLink = async (documentId: string, add: boolean) => {
+    if (!focusedPcar || !documentId) return;
+    setChangingDocumentLink(true);
+    try {
+      await apiClient.changeTaskDocument(focusedPcar.taskId, documentId, add);
+      const res = await apiClient.getTask(focusedPcar.taskId);
+      setAllLinkedItems({ documents: res.data.linkedDocuments || [], folders: res.data.linkedFolders || [] });
+      setDocumentToLink('');
+      void loadTasks();
+    } catch (err: any) {
+      showError(err.response?.data?.error || 'Failed to update linked document');
+    } finally {
+      setChangingDocumentLink(false);
+    }
+  };
+
   // Shown inline next to Linked Document instead of only being reachable
   // through the separate Attachments modal — no delete here, per explicit
   // request; View/Download only.
@@ -1336,19 +1354,22 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 )}
               </CardBody>
             </Card>
-            {!isWorkflowCorrection && (allLinkedItems.documents.length > 0 || allLinkedItems.folders.length > 0) && (
+            {!isWorkflowCorrection && (allLinkedItems.documents.length > 0 || allLinkedItems.folders.length > 0 || (!focusedIsPcar && focusedTaskCanManage)) && (
               <Card>
                 <CardBody className="p-5">
                   <h2 className="section-heading">Linked Files &amp; Folders</h2>
                   <p className="mt-1 text-xs text-[#718198] dark:text-slate-400">This {mode === 'pcar' ? 'finding' : 'task'} is shown in Related Tasks or Related PCARs for every item below.</p>
                   <div className="mt-3 space-y-2">
                     {allLinkedItems.documents.map((document) => (
-                      <button type="button" key={document.documentId} onClick={() => navigate(`/documents?preview=${encodeURIComponent(document.documentId)}`)} className="flex w-full items-center gap-2 rounded-[4px] border border-[#e2e8f0] px-3 py-2 text-left transition-colors hover:bg-[#f8fafc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3f8bca] dark:border-slate-800 dark:hover:bg-slate-800">
+                      <div key={document.documentId} className="flex items-center gap-2 rounded-[4px] border border-[#e2e8f0] px-3 py-2 dark:border-slate-800">
+                      <button type="button" onClick={() => navigate(`/documents?preview=${encodeURIComponent(document.documentId)}`)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                         <FileText className="h-4 w-4 shrink-0 text-[#3f8bca]" />
                         <span className="min-w-0 flex-1 truncate text-sm font-medium text-[#26334d] dark:text-white">{document.fileName || document.title}</span>
                         {document.originalDocumentId && <span className="shrink-0 font-mono text-xs text-[#718198] dark:text-slate-400">{document.originalDocumentId}</span>}
                         {document.status && <span className="shrink-0 text-xs capitalize text-[#718198] dark:text-slate-400">{document.status}</span>}
                       </button>
+                      {!focusedIsPcar && focusedTaskCanManage && !['completed', 'done'].includes(focusedPcar.status) && <button type="button" disabled={changingDocumentLink} onClick={() => void changeDocumentLink(document.documentId, false)} className="text-xs text-red-600 hover:underline disabled:opacity-50" aria-label={`Remove ${document.fileName || document.title} from task`}>Remove</button>}
+                      </div>
                     ))}
                     {allLinkedItems.folders.map((folder) => (
                       <button type="button" key={folder.folderId} onClick={() => navigate(`/documents?folder=${encodeURIComponent(folder.folderId)}`)} className="flex w-full items-center gap-2 rounded-[4px] border border-[#e2e8f0] px-3 py-2 text-left transition-colors hover:bg-[#f8fafc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3f8bca] dark:border-slate-800 dark:hover:bg-slate-800">
@@ -1358,6 +1379,13 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                       </button>
                     ))}
                   </div>
+                  {!focusedIsPcar && focusedTaskCanManage && !['completed', 'done'].includes(focusedPcar.status) && <div className="mt-3 flex gap-2">
+                    <select aria-label="Document to add" className="field-control min-w-0 flex-1" value={documentToLink} onChange={event => setDocumentToLink(event.target.value)}>
+                      <option value="">Select a document to add</option>
+                      {documents.filter(doc => !allLinkedItems.documents.some(link => link.documentId === doc.documentId)).map(doc => <option key={doc.documentId} value={doc.documentId}>{getDocumentLabel(doc)}</option>)}
+                    </select>
+                    <Button variant="secondary" size="sm" disabled={!documentToLink || changingDocumentLink} onClick={() => void changeDocumentLink(documentToLink, true)}>Add document</Button>
+                  </div>}
                 </CardBody>
               </Card>
             )}

@@ -249,6 +249,40 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
         }
     }
 
+    [HttpPut("{id}/documents/{documentId}")]
+    [HttpDelete("{id}/documents/{documentId}")]
+    public async Task<ActionResult<object>> ChangeTaskDocument(Guid id, Guid documentId)
+    {
+        var task = await context.Tasks.FirstOrDefaultAsync(item => item.TaskId == id);
+        if (task == null) return NotFound(new { success = false, error = "Task not found" });
+        var userId = GetCurrentUserId();
+        var role = await GetPageAccessRoleAsync(context, userId);
+        if (!await taskService.CanManageTaskAsync(task, userId, role?.CanManageAllTasks == true))
+            return StatusCode(403, new { success = false, error = "You do not have permission to manage this task" });
+        if (task.TaskType == "pcar" || task.ApprovalId.HasValue || task.Status == "completed" || task.Status == "done")
+            return BadRequest(new { success = false, error = "Document links cannot be changed for this task" });
+
+        var links = await context.TaskDocumentLinks.Where(link => link.TaskId == id).ToListAsync();
+        if (HttpContext.Request.Method == "PUT")
+        {
+            var document = await context.Documents.AsNoTracking().FirstOrDefaultAsync(item => item.DocumentId == documentId);
+            if (document == null) return NotFound(new { success = false, error = "Document not found" });
+            if (!await accessOverrideService.HasDocumentReadAccessAsync(userId, document.DocumentId, document.FolderId))
+                return StatusCode(403, new { success = false, error = "You do not have access to this document" });
+            if (!links.Any(link => link.DocumentId == documentId))
+                context.TaskDocumentLinks.Add(new DmsTaskDocumentLink { TaskId = id, DocumentId = documentId, LinkedAt = DateTime.UtcNow });
+            task.DocumentId ??= documentId;
+        }
+        else
+        {
+            context.TaskDocumentLinks.RemoveRange(links.Where(link => link.DocumentId == documentId));
+            if (task.DocumentId == documentId)
+                task.DocumentId = links.Where(link => link.DocumentId != documentId).Select(link => (Guid?)link.DocumentId).FirstOrDefault();
+        }
+        await context.SaveChangesAsync();
+        return Ok(new { success = true });
+    }
+
     // GET /api/tasks/{id}/assignees — the reassignment picker. A folder
     // owner/manager sees only people who already have read access to every
     // resource linked to this task; global task managers keep the full list.

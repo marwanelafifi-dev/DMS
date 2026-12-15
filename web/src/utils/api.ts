@@ -952,6 +952,12 @@ class APIClient {
     return { ...data, data: data.data ? this.normalizeTask(data.data) : data.data };
   }
 
+  async changeTaskDocument(taskId: string, documentId: string, add: boolean) {
+    const url = `/tasks/${taskId}/documents/${documentId}`;
+    const { data } = add ? await this.client.put<ApiResponse>(url) : await this.client.delete<ApiResponse>(url);
+    return data;
+  }
+
   async getTaskEligibleAssignees(taskId: string) {
     const { data } = await this.client.get<ApiResponse>(`/tasks/${taskId}/assignees`);
     return data;
