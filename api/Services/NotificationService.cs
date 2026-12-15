@@ -90,7 +90,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 <p style="margin:0 0 20px;font-size:14px;color:#52627a;">{System.Net.WebUtility.HtmlEncode(body)}</p>
                 <a href="{System.Net.WebUtility.HtmlEncode(workspaceUrl)}" style="display:inline-block;background:#002E5C;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:10px 20px;border-radius:4px;">Open ISO workspace</a>
                 """;
-            await emailService.SendAsync(recipient.Email, $"DMS - Si-Ware Systems - {title}", EmailService.BuildBrandedHtml(title, "#1763a5", bodyHtml), audit);
+            await emailService.SendAsync(recipient.Email, $"DMS - {title}", EmailService.BuildBrandedHtml(title, "#1763a5", bodyHtml), audit);
         }
         catch (Exception ex)
         {
@@ -218,7 +218,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 </a>
                 """;
             var html = EmailService.BuildBrandedHtml(title, "#002E5C", bodyHtml);
-            await emailService.SendAsync(recipient.Email, $"DMS - Si-Ware Systems - {title}", html, audit);
+            await emailService.SendAsync(recipient.Email, $"DMS - {title}", html, audit);
         }
         catch (Exception ex)
         {
@@ -320,7 +320,17 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 </a>
                 """;
             var html = EmailService.BuildBrandedHtml(emailTitle, "#002E5C", bodyHtml);
-            await emailService.SendAsync(recipient.Email, $"DMS - Si-Ware Systems - {emailTitle}", html, audit);
+            var fileName = reviewActionRequired
+                ? await (from d in context.Documents.AsNoTracking()
+                         join v in context.DocumentVersions.AsNoTracking() on d.CurrentVersionId equals (Guid?)v.VersionId
+                         where d.DocumentId == documentId && v.DocumentId == documentId
+                         select v.FileName).FirstOrDefaultAsync()
+                : null;
+            var subjectName = string.IsNullOrWhiteSpace(fileName) ? documentTitle : fileName;
+            var subject = reviewActionRequired
+                ? $"DMS - Approval Required{(string.IsNullOrWhiteSpace(subjectName) ? "" : $": {subjectName}")}"
+                : $"DMS - {emailTitle}";
+            await emailService.SendAsync(recipient.Email, subject, html, audit);
         }
         catch (Exception ex)
         {
