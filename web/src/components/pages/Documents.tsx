@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowLeft, ChevronRight, Copy, LoaderCircle, UploadCloud, X, ClipboardCheck, ClipboardList } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Copy, Download, LoaderCircle, UploadCloud, X, ClipboardCheck, ClipboardList } from 'lucide-react';
 import { Button, Card, CardBody } from '../ui';
 import { FolderTree } from '../custom/FolderTree';
 import { defaultVisibleDocumentColumns, DocumentList, type LibraryFolderRow, type LibraryShortcutRow, type OptionalDocumentColumn } from '../custom/DocumentList';
@@ -11,6 +11,7 @@ import { ColumnVisibilityMenu, LibraryBulkActions, TagFilterMenu, type LibraryBu
 import { SkeletonTable } from '../ui/Skeleton';
 import { useToast } from '../../hooks/useToast';
 import { useAuth } from '../../hooks/useAuth';
+import { usePageAccess } from '../../hooks/usePageAccess';
 import { apiClient, DEV_USER_ID, type LibraryShortcut, type RolePermissionFlags } from '../../utils/api';
 import {
   createUnavailableLibraryDocument,
@@ -274,6 +275,7 @@ export function Documents() {
   const navigate = useNavigate();
   const { showSuccess, showError } = useToast();
   const { user: currentUser } = useAuth();
+  const pageAccess = usePageAccess();
   const [searchParams, setSearchParams] = useSearchParams();
   const directPreviewId = searchParams.get('preview');
   const directFolderId = searchParams.get('folder');
@@ -316,6 +318,7 @@ export function Documents() {
   const [isLoadingFolders, setIsLoadingFolders] = useState(true);
   const [isLoadingDocs, setIsLoadingDocs] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
+  const [isExportingMasterList, setIsExportingMasterList] = useState(false);
   const [activeUploadStage, setActiveUploadStage] = useState<'uploading' | 'parsing'>('uploading');
   const [activeUploadFileName, setActiveUploadFileName] = useState('');
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -1313,6 +1316,18 @@ export function Documents() {
     }
   };
 
+  const exportMasterList = async (folderId: string) => {
+    setIsExportingMasterList(true);
+    try {
+      await apiClient.downloadDocumentMasterList(folderId);
+      showSuccess('Document master list download started');
+    } catch {
+      showError('Could not export the document master list');
+    } finally {
+      setIsExportingMasterList(false);
+    }
+  };
+
   const copyDocumentLink = async (document: MockLibraryDocument) => {
     try {
       // Share only the file target; workflow return routes and local filters
@@ -2169,7 +2184,7 @@ export function Documents() {
         </div>
 
         {!showOnlyMySubmissions && folderPath.length > 0 && (
-          <div className="flex items-center gap-2 border-b border-[#dbe2ec] bg-[#f7f9fc] px-4 py-2 dark:border-slate-700 dark:bg-[#0f172a] sm:px-6">
+          <div className="flex flex-wrap items-center gap-2 border-b border-[#dbe2ec] bg-[#f7f9fc] px-4 py-2 dark:border-slate-700 dark:bg-[#0f172a] sm:px-6">
             <button
               type="button"
               onClick={() => folderPath.length > 1 && handleFolderSelect(folderPath[folderPath.length - 2].folderId)}
@@ -2202,7 +2217,19 @@ export function Documents() {
               })}
             </nav>
             {selectedFolder && (
-              <div className="ml-auto flex shrink-0 gap-1">
+              <div className="ml-auto flex flex-wrap justify-end gap-1">
+                {pageAccess?.bypassFolderPermissions === true && (
+                  <button
+                    type="button"
+                    onClick={() => void exportMasterList(selectedFolder.folderId)}
+                    disabled={isExportingMasterList}
+                    title="Export every document in this folder and its subfolders to Excel"
+                    className="inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-[#3f8bca] hover:bg-[#e2e8f0] disabled:cursor-wait disabled:opacity-50 dark:hover:bg-white/10"
+                  >
+                    {isExportingMasterList ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                    {isExportingMasterList ? 'Exporting…' : 'Export master list'}
+                  </button>
+                )}
                 <button type="button" onClick={() => void copySelectedFolderLink()} title="Copy folder link" className="inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-[#3f8bca] hover:bg-[#e2e8f0] dark:hover:bg-white/10"><Copy className="h-3.5 w-3.5" /> Copy link</button>
                 <button type="button" onClick={() => setRelatedFolderView('tasks')} title="Related Tasks" className="inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-[#3f8bca] hover:bg-[#e2e8f0] dark:hover:bg-white/10"><ClipboardList className="h-3.5 w-3.5" /> Tasks</button>
                 <button type="button" onClick={() => setRelatedFolderView('pcars')} title="Related PCARs" className="inline-flex h-7 items-center gap-1 rounded-[4px] px-2 text-xs font-medium text-[#3f8bca] hover:bg-[#e2e8f0] dark:hover:bg-white/10"><ClipboardCheck className="h-3.5 w-3.5" /> PCARs</button>

@@ -76,6 +76,10 @@ describe('Document Library', () => {
     // Documents.tsx reads DEV_USER_ID directly (not just through useAuth) for
     // default owner/permission checks — keep it in sync with the fixed test user.
     setCurrentUserId(TEST_USER_ID);
+    vi.spyOn(apiClient, 'getCurrentPageAccessRole').mockResolvedValue({
+      success: true,
+      data: { bypassFolderPermissions: false, canReadWriteAllFolders: true },
+    });
     vi.spyOn(apiClient, 'getFolders').mockResolvedValue({
       success: true,
       data: mockLibraryFolders,
@@ -160,6 +164,29 @@ describe('Document Library', () => {
 
     expect(await screen.findByRole('button', { name: 'Folder 1' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Folder 2' })).toBeInTheDocument();
+  });
+
+  it('keeps the master list export hidden for a folder administrator without Full Access', async () => {
+    renderDocumentLibrary();
+
+    await screen.findByRole('navigation', { name: 'Folder location' });
+    expect(screen.queryByRole('button', { name: 'Export master list' })).not.toBeInTheDocument();
+  });
+
+  it('exports the selected folder for a Full Access user', async () => {
+    vi.mocked(apiClient.getCurrentPageAccessRole).mockResolvedValue({
+      success: true,
+      data: { bypassFolderPermissions: true },
+    });
+    const download = vi.spyOn(apiClient, 'downloadDocumentMasterList').mockResolvedValue(undefined);
+    const folder = mockLibraryFolders[1];
+    renderDocumentLibrary(`/documents?folder=${folder.folderId}`);
+
+    await waitFor(() => expect(screen.getByRole('navigation', { name: 'Folder location' })).toHaveTextContent(folder.name));
+    await userEvent.click(await screen.findByRole('button', { name: 'Export master list' }));
+
+    expect(download).toHaveBeenCalledWith(folder.folderId);
+    download.mockRestore();
   });
 
   it('ignores the obsolete folder key instead of restoring a stale deep folder', async () => {

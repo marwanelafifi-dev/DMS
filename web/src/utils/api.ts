@@ -547,6 +547,24 @@ class APIClient {
     return data;
   }
 
+  async downloadDocumentMasterList(folderId: string) {
+    const response = await this.client.get<Blob>('/documents/master-list', {
+      params: { folderId },
+      responseType: 'blob',
+    });
+    const disposition = response.headers['content-disposition'] as string | undefined;
+    const filename = disposition?.match(/filename="?([^";]+)"?/)?.[1]
+      ?? `dms-document-master-list-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const url = URL.createObjectURL(response.data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   async getIsoEvidence(params?: { standard?: 'ISO 9001:2015' | 'ISO 27001:2022'; auditCycleId?: string }) {
     const { data } = await this.client.get<ApiResponse>('/iso-evidence', { params });
     return data;
