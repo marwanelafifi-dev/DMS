@@ -21,6 +21,7 @@ public class DocumentMasterListTests
         Assert.Contains("approved_by_id", sql);
         Assert.Contains("approved_at", sql);
         Assert.Contains("version_label", sql);
+        Assert.Contains("document_origin", sql);
     }
 
     [Fact]
@@ -39,11 +40,11 @@ public class DocumentMasterListTests
         DocumentMasterListController.Entry[] entries =
         [
             new(childId, Guid.NewGuid(), null, "Legacy document", null, "released", null, null, null,
-                null, modifiedAt, null, null),
+                null, modifiedAt, null, null, "Internal"),
             new(rootId, documentId, "000123", "QMS procedure", "Procedure", "pending_approval",
-                "=QMS Procedure.DOCX", "final_release", "pending", "001.02", modifiedAt, releasedAt, "Previous reviewer"),
+                "=QMS Procedure.DOCX", "final_release", "pending", "001.02", modifiedAt, releasedAt, "Previous reviewer", "Internal"),
             new(childId, Guid.NewGuid(), "000124", "Released procedure", "Procedure", "released",
-                "Released Procedure.pdf", null, null, "Rev B", modifiedAt, releasedAt, "QA Reviewer")
+                "Released Procedure.pdf", null, null, "Rev B", modifiedAt, releasedAt, "QA Reviewer", "External")
         ];
 
         var bytes = DocumentMasterListController.CreateWorkbook(entries, paths, paths[rootId], DateTime.UtcNow, 1);
@@ -71,6 +72,8 @@ public class DocumentMasterListTests
         Assert.Equal(modifiedAt, documents.Cell("I4").GetDateTime());
         Assert.Equal(releasedAt, documents.Cell("J4").GetDateTime());
         Assert.Equal("QA Reviewer", documents.Cell("K4").GetString());
+        Assert.Equal("Internal", documents.Cell("L3").GetString());
+        Assert.Equal("External", documents.Cell("L4").GetString());
         Assert.Equal(1, workbook.Worksheet("Export Details").Cell("B5").GetValue<int>());
     }
 
@@ -87,6 +90,7 @@ public class DocumentMasterListTests
         Assert.Equal("Last Modified (UTC)", workbook.Worksheet("Documents").Cell("I1").GetString());
         Assert.Equal("Released Date (UTC)", workbook.Worksheet("Documents").Cell("J1").GetString());
         Assert.Equal("Released By", workbook.Worksheet("Documents").Cell("K1").GetString());
+        Assert.Equal("Document Origin", workbook.Worksheet("Documents").Cell("L1").GetString());
         Assert.Equal(0, workbook.Worksheet("Export Details").Cell("B4").GetValue<int>());
     }
 }

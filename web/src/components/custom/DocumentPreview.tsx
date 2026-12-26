@@ -1169,6 +1169,10 @@ export function DocumentPreview({ document, folders, onNavigateToFolder, onClose
                 <p className="truncate">{document.category || '\u2014'}</p>
               </div>
               <div>
+                <p className="font-medium text-[#34425b] dark:text-slate-200">Document Origin</p>
+                <p>{document.documentOrigin ?? 'Internal'}</p>
+              </div>
+              <div>
                 <p className="font-medium text-[#34425b] dark:text-slate-200">Owner</p>
                 <p className="truncate">{document.owner.fullName}</p>
               </div>

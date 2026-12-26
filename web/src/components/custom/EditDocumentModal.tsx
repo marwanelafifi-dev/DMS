@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '../ui';
 import { X, AlertCircle } from 'lucide-react';
 import { apiClient } from '../../utils/api';
 import { ModalOverlay } from '../ui/ModalOverlay';
 import { TagSelector } from './TagSelector';
-import { clearDocumentEditDraft, readDocumentEditDraft, writeDocumentEditDraft } from '../../utils/documentEditDraft';
+import { clearDocumentEditDraft, readDocumentEditDraft, writeDocumentEditDraft, type DocumentEditDraft } from '../../utils/documentEditDraft';
+import type { DocumentOrigin } from '../../types';
 
 const inputClass = 'w-full rounded border border-gray-300 px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 
@@ -28,7 +29,7 @@ function splitFileName(name: string): { base: string; extension: string } {
 
 export function EditDocumentModal({ documentId, fileName: initialFileName, isEvidenceFolder = false, onClose, onSaved }: EditDocumentModalProps) {
   const [isLoading, setIsLoading] = useState(true);
-  const [hasInitializedForm, setHasInitializedForm] = useState(false);
+  const [initialForm, setInitialForm] = useState<{ metadata: Omit<DocumentEditDraft, 'documentOrigin'>; origin: DocumentOrigin } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [users, setUsers] = useState<Array<{ userId: string; fullName: string }>>([]);
@@ -40,6 +41,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
   const [tags, setTags] = useState<string[]>([]);
   const [versionLabel, setVersionLabel] = useState('');
   const [category, setCategory] = useState('');
+  const [documentOrigin, setDocumentOrigin] = useState<DocumentOrigin>('Internal');
   const [department, setDepartment] = useState('');
   const [ownerId, setOwnerId] = useState('');
   const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
@@ -50,6 +52,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
     let cancelled = false;
     (async () => {
       setIsLoading(true);
+      setInitialForm(null);
       setError(null);
       try {
         const [docRes, usersRes, categoryRes, departmentRes] = await Promise.all([
@@ -64,11 +67,23 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
         setIsEvidence(isEvidenceFolder || String(doc.category || '').toLowerCase() === 'evidence');
         const storedDraft = readDocumentEditDraft(documentId);
         const { base, extension } = splitFileName(doc.fileName || initialFileName);
+        const savedOrigin: DocumentOrigin = doc.documentOrigin === 'External' ? 'External' : 'Internal';
+        const savedMetadata = {
+          fileNameBase: base,
+          fileNameExtension: extension,
+          description: doc.description ?? '',
+          tags: doc.tags ?? [],
+          versionLabel: doc.versionLabel ?? '',
+          category: doc.category ?? '',
+          department: doc.department ?? '',
+          ownerId: doc.ownerId ?? '',
+        };
         setFileNameBase(storedDraft?.fileNameBase ?? base);
         setFileNameExtension(storedDraft?.fileNameExtension ?? extension);
         setDescription(storedDraft?.description ?? doc.description ?? '');
         setVersionLabel(storedDraft?.versionLabel ?? doc.versionLabel ?? '');
         setCategory(storedDraft?.category ?? doc.category ?? '');
+        setDocumentOrigin(storedDraft?.documentOrigin ?? savedOrigin);
         setDepartment(storedDraft?.department ?? doc.department ?? '');
         setOwnerId(storedDraft?.ownerId ?? doc.ownerId ?? '');
         setUsers(usersRes.data || []);
@@ -79,7 +94,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
           const permissionsRes = await apiClient.getMyEffectivePermissions(doc.folderId, documentId);
           if (!cancelled) setCanChangeOwner(permissionsRes.data?.canChangeDocumentOwner === true);
         }
-        if (!cancelled) setHasInitializedForm(true);
+        if (!cancelled) setInitialForm({ metadata: savedMetadata, origin: savedOrigin });
 
         // Any existing tag that isn't one of the known presets falls back into
         // the free-text "Other" field instead of being silently dropped —
@@ -93,34 +108,19 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
     return () => { cancelled = true; };
   }, [documentId, isEvidenceFolder]);
 
+  const metadata = useMemo(() => ({
+    fileNameBase, fileNameExtension, description, tags, versionLabel, category, department, ownerId,
+  }), [fileNameBase, fileNameExtension, description, tags, versionLabel, category, department, ownerId]);
+
   useEffect(() => {
-    if (!hasInitializedForm) return;
-    writeDocumentEditDraft(documentId, {
-      fileNameBase,
-      fileNameExtension,
-      description,
-      tags,
-      versionLabel,
-      category,
-      department,
-      ownerId,
-    });
-  }, [
-    hasInitializedForm,
-    documentId,
-    fileNameBase,
-    fileNameExtension,
-    description,
-    tags,
-    versionLabel,
-    category,
-    department,
-    ownerId,
-  ]);
+    if (initialForm) writeDocumentEditDraft(documentId, { ...metadata, documentOrigin });
+  }, [initialForm, documentId, metadata, documentOrigin]);
 
   // Tags is optional, per explicit request — matches the main upload form,
   // which never required it either.
-  const isFormValid = Boolean(
+  const originChanged = initialForm !== null && documentOrigin !== initialForm.origin;
+  const originOnlyChange = originChanged && JSON.stringify(metadata) === JSON.stringify(initialForm.metadata);
+  const isFormValid = originOnlyChange || Boolean(
     fileNameBase.trim()
     && description.trim()
     && (isEvidence || versionLabel.trim())
@@ -142,7 +142,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
     setIsSaving(true);
     setError(null);
     try {
-      const res = await apiClient.updateDocument(documentId, {
+      const res = await apiClient.updateDocument(documentId, originOnlyChange ? { documentOrigin } : {
         fileName: `${fileNameBase.trim()}${fileNameExtension}`,
         description,
         tags,
@@ -150,6 +150,7 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
         category,
         ownerId,
         versionLabel: versionLabel.trim() || undefined,
+        ...(originChanged ? { documentOrigin } : {}),
       });
       if (!res.success) throw new Error(res.error);
       onSaved();
@@ -213,6 +214,14 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
                   </select>
                 </Field>
               </div>
+              <label className="block text-sm font-medium text-navy-900 dark:text-white">
+                Document Origin
+                <select value={documentOrigin} onChange={(e) => setDocumentOrigin(e.target.value === 'External' ? 'External' : 'Internal')}
+                  className={`mt-1 ${inputClass}`}>
+                  <option value="Internal">Internal</option>
+                  <option value="External">External</option>
+                </select>
+              </label>
               <Field label="Owner" required>
                 <select value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className={inputClass} disabled={!canChangeOwner}>
                   <option value="">Select…</option>

@@ -140,6 +140,7 @@ public class DocumentsController(
                     document.Tags,
                     document.Department,
                     document.Category,
+                    document.DocumentOrigin,
                     document.OriginalDocumentId,
                     HasDocId = !string.IsNullOrWhiteSpace(document.OriginalDocumentId),
                     document.TrackingCode,
@@ -249,7 +250,7 @@ public class DocumentsController(
             var documentsWithStage = documents.Select(d => new
             {
                 d.DocumentId, d.Name, d.Title, d.Status, d.Description, d.Tags, d.Department, d.Category,
-                d.OriginalDocumentId, d.HasDocId, d.TrackingCode, d.OwnerId, d.UploadedBy, d.FolderId, d.CurrentVersionId,
+                d.OriginalDocumentId, d.HasDocId, d.TrackingCode, d.OwnerId, d.UploadedBy, d.FolderId, d.CurrentVersionId, d.DocumentOrigin,
                 d.FileName, d.FileSize, d.ContentType, d.VersionLabel, d.CheckoutStatus, d.CheckedOutBy, d.CheckedOutByName,
                 d.CheckedOutAt, d.UploadedAt, d.CreatedAt, d.UpdatedAt,
                 EvidenceCycleNames = evidenceCycleNamesByDocument.GetValueOrDefault(d.DocumentId, Array.Empty<string>()),
@@ -396,6 +397,7 @@ public class DocumentsController(
                     document.Tags,
                     document.Department,
                     document.Category,
+                    document.DocumentOrigin,
                     IsOperationalEvidence = isOperationalEvidence,
                     EvidenceStandard = evidenceStandard,
                     EvidenceCycleAssignments = evidenceCycleAssignments,
@@ -2011,6 +2013,8 @@ public class DocumentsController(
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only the current file owner or a Full Access user can change the document owner" });
             if (!string.IsNullOrWhiteSpace(req.Status) && !string.Equals(req.Status.Trim(), document.Status, StringComparison.OrdinalIgnoreCase))
                 return Conflict(new { success = false, error = "Document status is controlled by Document Workflow and cannot be changed through metadata editing." });
+            if (req.DocumentOrigin != null && req.DocumentOrigin is not ("Internal" or "External"))
+                return BadRequest(new { success = false, error = "Document origin must be Internal or External." });
 
             var previousTitle = document.Title;
             var previousStatus = document.Status;
@@ -2018,6 +2022,7 @@ public class DocumentsController(
             var previousTags = document.Tags;
             var previousDepartment = document.Department;
             var previousCategory = document.Category;
+            var previousOrigin = document.DocumentOrigin;
             var previousOwnerId = document.OwnerId;
             string? previousVersionLabel = null, newVersionLabel = null, previousFileName = null, newFileNameValue = null;
 
@@ -2035,6 +2040,8 @@ public class DocumentsController(
 
             if (req.Category != null)
                 document.Category = string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim();
+            if (req.DocumentOrigin != null)
+                document.DocumentOrigin = req.DocumentOrigin;
 
             if (req.OwnerId.HasValue)
             {
@@ -2076,7 +2083,6 @@ public class DocumentsController(
             document.UpdatedAt = DateTime.UtcNow;
 
             context.Documents.Update(document);
-            await context.SaveChangesAsync();
 
             // Owner is logged by name, not a bare GUID, so the audit entry
             // reads clearly without needing a separate user lookup.
@@ -2097,15 +2103,18 @@ public class DocumentsController(
                 ("Tags", previousTags, document.Tags),
                 ("Department", previousDepartment, document.Department),
                 ("Category", previousCategory, document.Category),
+                ("Document Origin", previousOrigin, document.DocumentOrigin),
                 ("Owner", previousOwnerName, newOwnerName),
                 ("Version", previousVersionLabel, newVersionLabel),
                 ("FileName", previousFileName, newFileNameValue));
-            await auditService.LogAsync(userId, DOCUMENT_UPDATED, new
+            var folderPath = await auditService.ResolveFolderPathAsync(document.FolderId);
+            auditService.StageEntry(userId, DOCUMENT_UPDATED, new
             {
                 document.DocumentId,
-                FilePath = await auditService.ResolveDocumentPathAsync(document.DocumentId),
+                FilePath = $"{folderPath} / {document.Title}",
                 Changes = changes,
             });
+            await context.SaveChangesAsync();
 
             logger.LogInformation("Updated document {DocumentId}", id);
 
@@ -2124,6 +2133,7 @@ public class DocumentsController(
                     document.Tags,
                     document.Department,
                     document.Category,
+                    document.DocumentOrigin,
                     document.OwnerId,
                     versionLabel = req.VersionLabel,
                     fileName = req.FileName,
@@ -2191,7 +2201,7 @@ public class DocumentsController(
                 DocumentId = Guid.NewGuid(), FolderId = req.DestinationFolderId,
                 Title = $"{source.Title} Copy", TrackingCode = null, OriginalDocumentId = null,
                 Status = "draft", Description = source.Description, Tags = [.. source.Tags],
-                Department = source.Department, Category = source.Category, OwnerId = source.OwnerId,
+                Department = source.Department, Category = source.Category, DocumentOrigin = source.DocumentOrigin, OwnerId = source.OwnerId,
                 CreatedAt = now, UpdatedAt = now,
             };
             var copiedVersion = new DmsDocumentVersion
@@ -2854,7 +2864,7 @@ public class DocumentsController(
 }
 
 public record CreateDocumentRequest(string Title, Guid FolderId, Guid OwnerId, string? Description = null, string[]? Tags = null, string? Department = null, string? Category = null, string? OriginalDocumentId = null, Guid? AuditCycleId = null);
-public record UpdateDocumentRequest(string? Title = null, string? Status = null, string? Description = null, string[]? Tags = null, string? Department = null, string? Category = null, Guid? OwnerId = null, string? VersionLabel = null, string? FileName = null);
+public record UpdateDocumentRequest(string? Title = null, string? Status = null, string? Description = null, string[]? Tags = null, string? Department = null, string? Category = null, Guid? OwnerId = null, string? VersionLabel = null, string? FileName = null, string? DocumentOrigin = null);
 public record CopyDocumentRequest(Guid DestinationFolderId);
 public record MoveDocumentRequest(Guid DestinationFolderId);
 public record CheckoutRequest(string? Reason = null);

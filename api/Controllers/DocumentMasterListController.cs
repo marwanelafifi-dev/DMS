@@ -74,7 +74,7 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
 
     internal sealed record Entry(Guid FolderId, Guid DocumentId, string? OriginalDocumentId, string Title,
         string? Category, string Status, string? FileName, string? ApprovalStage, string? ApprovalStatus,
-        string? Version, DateTime LastModifiedAt, DateTime? ReleasedAt, string? ReleasedBy);
+        string? Version, DateTime LastModifiedAt, DateTime? ReleasedAt, string? ReleasedBy, string DocumentOrigin);
 
     internal static IQueryable<Entry> QueryDocuments(DmsContext context, Guid[] folderIds) =>
             from document in context.Documents.AsNoTracking()
@@ -95,7 +95,8 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
                 document.Title, document.Category, document.Status, version == null ? null : version.FileName,
                 approval == null ? null : approval.CurrentStage, approval == null ? null : approval.Status,
                 version == null ? null : string.IsNullOrWhiteSpace(version.VersionLabel) ? version.VersionNumber : version.VersionLabel,
-                document.UpdatedAt, version == null ? null : version.ApprovedAt, releaser == null ? null : releaser.FullName);
+                document.UpdatedAt, version == null ? null : version.ApprovedAt, releaser == null ? null : releaser.FullName,
+                document.DocumentOrigin);
 
     internal static byte[] CreateWorkbook(IReadOnlyList<Entry> documents, IReadOnlyDictionary<Guid, string> paths,
         string rootPath, DateTime exportedAt, int missingDocIds)
@@ -123,14 +124,15 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
                 row.Document.Version,
                 row.Document.LastModifiedAt,
                 row.Status == "Released" ? row.Document.ReleasedAt : null,
-                row.Status == "Released" ? row.Document.ReleasedBy : null
+                row.Status == "Released" ? row.Document.ReleasedBy : null,
+                row.Document.DocumentOrigin
             });
 
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Documents");
         string[] headers = ["Doc ID", "System ID", "Document Name", "File Type", "Category", "Status", "Folder Path",
-            "Version", "Last Modified (UTC)", "Released Date (UTC)", "Released By"];
-        int[] widths = [25, 40, 55, 14, 24, 22, 65, 16, 23, 23, 30];
+            "Version", "Last Modified (UTC)", "Released Date (UTC)", "Released By", "Document Origin"];
+        int[] widths = [25, 40, 55, 14, 24, 22, 65, 16, 23, 23, 30, 19];
         for (var column = 0; column < headers.Length; column++)
         {
             sheet.Cell(1, column + 1).Value = headers[column];

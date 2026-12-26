@@ -12,6 +12,7 @@ public class DmsDocument
     public string[] Tags { get; set; } = Array.Empty<string>();
     public string? Department { get; set; }
     public string? Category { get; set; }
+    public string DocumentOrigin { get; set; } = "Internal";
     public string? OriginalDocumentId { get; set; }
     public Guid OwnerId { get; set; }
     public DateTime CreatedAt { get; set; }

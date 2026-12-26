@@ -1,5 +1,21 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-26 — Document origin in the auditor master list
+
+- **Document Origin** identifies who issued a document. The values are **Internal** and **External**. The **Document Category** field still describes the kind of document.
+- Migration [148](infra/db/init/148_document_origin.sql) sets existing files to **Internal** and defaults new uploads to **Internal**. Copies retain the source document's origin.
+- Users with metadata edit permission can change the origin in **Edit Document**, including on legacy files with incomplete metadata. The audit trail records the edit. The Full Access Excel master list includes the saved **Document Origin** for each document.
+- On an existing Ubuntu installation, apply migration 148 from the DMS checkout before rebuilding `api` and `web`.
+
+```bash
+docker compose exec -T postgres sh -c \
+  'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < infra/db/init/148_document_origin.sql &&
+docker compose up -d --no-deps --build api web
+```
+
+- Verification passed locally for 62 API tests, 5 targeted frontend tests, and TypeScript checks. The migration has yet to run against a live PostgreSQL database.
+
 ## 2026-12-12 — Guides for ISO, audit and archive pages
 
 - Added live, role-aware guides for ISO 9001 Workspace and Readiness, ISO 27001 Workspace, Audit Plan & Register, Historical PCAR Archive, Task / PCAR Reminder Policy and Admin Audit Programme. ISO readiness and journey-record sections are shared with the workspace tabs; Cycle plan and the standalone journey register retain their screen-specific instructions. The guides publish only existing visible page state, include available Show me targets and use registered view-only filter actions. Login remains intentionally excluded; legacy settings reuses the Users guide.

@@ -31,6 +31,8 @@ export interface Folder {
 }
 
 // Document
+export type DocumentOrigin = 'Internal' | 'External';
+
 export interface Document {
   documentId: string;
   folderId: string;
@@ -69,6 +71,7 @@ export interface Document {
   approvalId?: string | null;
   department?: string;
   category?: string;
+  documentOrigin?: DocumentOrigin;
   // Present for a currently displayed Evidence version only. Full historic
   // version-to-cycle records are returned by the document detail endpoint.
   evidenceCycleNames?: string[];

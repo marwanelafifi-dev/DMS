@@ -1,3 +1,5 @@
+import type { DocumentOrigin } from '../types';
+
 export interface DocumentEditDraft {
   fileNameBase: string;
   fileNameExtension: string;
@@ -7,6 +9,7 @@ export interface DocumentEditDraft {
   category: string;
   department: string;
   ownerId: string;
+  documentOrigin?: DocumentOrigin;
 }
 
 const ACTIVE_DOCUMENT_EDIT_KEY = 'dms.documentLibrary.activeDocumentEdit';

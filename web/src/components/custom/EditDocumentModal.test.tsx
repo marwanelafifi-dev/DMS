@@ -66,4 +66,21 @@ describe('EditDocumentModal draft recovery', () => {
     await user.click(save);
     expect(apiClient.updateDocument).toHaveBeenCalledWith('evidence', expect.objectContaining({ category: 'Evidence', versionLabel: undefined }));
   });
+
+  it('defaults to Internal and changes the origin of a legacy file by itself', async () => {
+    vi.mocked(apiClient.getDocument).mockResolvedValue({ success: true, data: {
+      documentId: 'legacy', folderId: 'folder-1', fileName: 'Legacy.pdf', ownerId: 'owner-1',
+    } });
+    const update = vi.spyOn(apiClient, 'updateDocument').mockResolvedValue({ success: true });
+    const user = userEvent.setup();
+    render(<EditDocumentModal documentId="legacy" fileName="Legacy.pdf" onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    const origin = await screen.findByRole('combobox', { name: 'Document Origin' });
+    expect(origin).toHaveValue('Internal');
+    const save = screen.getByRole('button', { name: 'Save Changes' });
+    expect(save).toBeDisabled();
+    await user.selectOptions(origin, 'External');
+    await user.click(save);
+    expect(update).toHaveBeenCalledWith('legacy', { documentOrigin: 'External' });
+  });
 });
