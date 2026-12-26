@@ -1,5 +1,10 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-26 — Certificate document category
+
+- Migration [149](infra/db/init/149_certificate_document_category.sql) adds **Certificate** to the **Document Category** dropdown for uploads and metadata edits. Existing category entries are preserved, including a Certificate entry with different capitalization.
+- On Ubuntu, apply migration 149 through the running PostgreSQL service and refresh the Document Library. This category change requires no container rebuild.
+
 ## 2026-12-26 — Document origin in the auditor master list
 
 - **Document Origin** identifies who issued a document. The values are **Internal** and **External**. The **Document Category** field still describes the kind of document.
