@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
 import { apiClient } from '../../utils/api';
 import { ApprovalDetailView } from './ApprovalDetailView';
 
@@ -29,5 +30,21 @@ describe('VP review detail', () => {
     show();
     expect(await screen.findByRole('button', { name: /Approve & Release/i })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Request Correction/i })).toBeEnabled();
+  });
+
+  it('shows the requester reason and a final obsolete decision for an obsolete request', async () => {
+    vi.mocked(apiClient.getApproval).mockResolvedValue({ success: true, data: {
+      fileName: 'Procedure.pdf', createdAt: '2026-12-11', currentStage: 'final_release', status: 'released',
+      isObsoleteRequest: true, submissionNote: 'Process retired.',
+    } });
+    const approve = vi.spyOn(apiClient, 'qaFinalRelease').mockResolvedValue({ success: true });
+    show();
+    expect(await screen.findByText(/Process retired/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Route to VP Approval' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Reject Obsolete Request' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Mark Obsolete' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm Obsolete' }));
+    expect(approve).toHaveBeenCalledWith('approval', 'doc', undefined);
+    approve.mockRestore();
   });
 });

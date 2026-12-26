@@ -195,11 +195,15 @@ public class DocumentsController(
             var currentVersionIds = documents.Where(d => d.CurrentVersionId.HasValue).Select(d => d.CurrentVersionId!.Value).ToList();
             var approvalsByVersionId = await context.ApprovalDocuments
                 .Where(ad => currentVersionIds.Contains(ad.VersionId))
-                .Select(ad => new { ad.VersionId, ad.ApprovalId, ad.CurrentStage, ad.Status, ad.CreatedAt })
+                .Select(ad => new { ad.VersionId, ad.ApprovalId, ad.CurrentStage, ad.Status, ad.CreatedAt, ad.IsObsoleteRequest })
                 .ToListAsync();
             var latestApprovalByVersionId = approvalsByVersionId
                 .GroupBy(a => a.VersionId)
                 .ToDictionary(g => g.Key, g => g.OrderByDescending(a => a.CreatedAt).First());
+            var pendingObsoleteVersionIds = approvalsByVersionId
+                .Where(item => item.IsObsoleteRequest && item.Status == "pending")
+                .Select(item => item.VersionId)
+                .ToHashSet();
 
             // The Library only needs cycles that belong to the currently
             // displayed immutable version. Historic-cycle assignments remain
@@ -253,6 +257,7 @@ public class DocumentsController(
                 ApprovalStage = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval) ? approval.CurrentStage : null,
                 ApprovalStatus = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval2) ? approval2.Status : null,
                 ApprovalId = d.CurrentVersionId.HasValue && latestApprovalByVersionId.TryGetValue(d.CurrentVersionId.Value, out var approval3) ? (Guid?)approval3.ApprovalId : null,
+                HasPendingObsoleteRequest = d.CurrentVersionId is Guid versionId && pendingObsoleteVersionIds.Contains(versionId),
             }).ToList();
 
             logger.LogInformation("Retrieved {Count} documents", documentsWithStage.Count);
@@ -317,6 +322,7 @@ public class DocumentsController(
             string? approvalStage = null;
             string? approvalStatus = null;
             Guid? approvalId = null;
+            var hasPendingObsoleteRequest = false;
             if (currentVersion != null)
             {
                 var latestApproval = await context.ApprovalDocuments
@@ -326,6 +332,8 @@ public class DocumentsController(
                 approvalStage = latestApproval?.CurrentStage;
                 approvalStatus = latestApproval?.Status;
                 approvalId = latestApproval?.ApprovalId;
+                hasPendingObsoleteRequest = await context.ApprovalDocuments.AnyAsync(ad =>
+                    ad.VersionId == currentVersion.VersionId && ad.IsObsoleteRequest && ad.Status == "pending");
             }
 
             string? evidenceStandard = null;
@@ -411,6 +419,7 @@ public class DocumentsController(
                     VersionCount = versions.Count,
                     ApprovalStage = approvalStage,
                     ApprovalStatus = approvalStatus,
+                    HasPendingObsoleteRequest = hasPendingObsoleteRequest,
                     ApprovalId = approvalId,
                     document.CreatedAt,
                     document.UpdatedAt

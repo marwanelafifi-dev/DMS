@@ -372,6 +372,10 @@ export function Documents() {
   const [isResizingFolderPane, setIsResizingFolderPane] = useState(false);
   const folderPaneResizeOriginRef = useRef<{ pointerX: number; width: number } | null>(null);
   const [previewDocument, setPreviewDocument] = useState<MockLibraryDocument | null>(null);
+  const [obsoleteTarget, setObsoleteTarget] = useState<MockLibraryDocument | null>(null);
+  const [obsoleteReason, setObsoleteReason] = useState('');
+  const [obsoleteError, setObsoleteError] = useState('');
+  const [isSubmittingObsolete, setIsSubmittingObsolete] = useState(false);
   const [relatedFolderView, setRelatedFolderView] = useState<'tasks' | 'pcars' | null>(null);
   const previewDocumentRef = useRef<MockLibraryDocument | null>(null);
   previewDocumentRef.current = previewDocument;
@@ -1328,6 +1332,29 @@ export function Documents() {
     }
   };
 
+  const openObsoleteRequest = (doc: MockLibraryDocument) => {
+    setObsoleteReason('');
+    setObsoleteError('');
+    setObsoleteTarget(doc);
+  };
+
+  const submitObsoleteRequest = async () => {
+    if (!obsoleteTarget?.currentVersionId || !obsoleteReason.trim() || isSubmittingObsolete) return;
+    setIsSubmittingObsolete(true);
+    setObsoleteError('');
+    try {
+      const result = await apiClient.requestObsoleteDocument(obsoleteTarget.documentId, obsoleteTarget.currentVersionId, obsoleteReason.trim());
+      if (!result.success) throw new Error(result.error || 'The request could not be submitted.');
+      setObsoleteTarget(null);
+      showSuccess('Obsolete request submitted for QA Review');
+      void refreshServerDocuments(folders);
+    } catch (error: any) {
+      setObsoleteError(error?.response?.data?.error || error?.message || 'The request could not be submitted.');
+    } finally {
+      setIsSubmittingObsolete(false);
+    }
+  };
+
   const copyDocumentLink = async (document: MockLibraryDocument) => {
     try {
       // Share only the file target; workflow return routes and local filters
@@ -2263,6 +2290,7 @@ export function Documents() {
                 <option value="qa_final_review">Final Review</option>
                 <option value="vp_approval">VP Approval</option>
                 <option value="released">Released</option>
+                <option value="obsolete">Obsolete</option>
               </select>
               <TagFilterMenu availableTags={availableTags} selectedTags={tagFilters} onChange={setTagFilters} />
               <select className="field-control h-9 w-full sm:w-[150px]" value={departmentFilter} onChange={(event) => setDepartmentFilter(event.target.value)} aria-label="Filter by department">
@@ -2327,6 +2355,7 @@ export function Documents() {
                 onDownloadForEditing={handleDownloadForEditing}
                 onFilePermissions={handleFilePermissions}
                 onEdit={setEditDocumentId}
+                onObsoleteRequest={openObsoleteRequest}
                 onDocumentAction={requestDocumentAction}
                 canDownloadForEditing={Boolean(myPermissions?.downloadForEditing)}
                 permissions={myPermissions}
@@ -2373,6 +2402,7 @@ export function Documents() {
           }}
           permissions={myPermissions}
           onDocumentUpdated={() => void refreshServerDocuments(folders)}
+          onObsoleteRequest={openObsoleteRequest}
           onSubmitForApproval={(doc) => {
             closePreview();
             setPendingApprovalFiles([
@@ -2548,6 +2578,32 @@ export function Documents() {
         </ModalOverlay>
       )}
 
+      <Dialog.Root open={obsoleteTarget !== null} onOpenChange={(open) => { if (!open && !isSubmittingObsolete) setObsoleteTarget(null); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[110] bg-black/50" />
+          <Dialog.Content onInteractOutside={preventModalOutsideDismiss}
+            className="fixed left-1/2 top-1/2 z-[111] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900">
+            <Dialog.Title className="text-base font-semibold text-navy-900 dark:text-white">Obsolete Request</Dialog.Title>
+            <Dialog.Description className="mt-2 break-words text-sm text-slate-600 dark:text-slate-300">
+              {obsoleteTarget?.fileName} will remain released until the request receives final approval.
+            </Dialog.Description>
+            <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); void submitObsoleteRequest(); }}>
+              <label className="block text-sm font-medium text-navy-900 dark:text-white">
+                Reason for obsolescence
+                <textarea className="field-control mt-1 w-full" rows={4} required value={obsoleteReason}
+                  onChange={(event) => setObsoleteReason(event.target.value)} disabled={isSubmittingObsolete} />
+              </label>
+              {obsoleteError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{obsoleteError}</p>}
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="secondary" disabled={isSubmittingObsolete} onClick={() => setObsoleteTarget(null)}>Cancel</Button>
+                <Button type="submit" disabled={isSubmittingObsolete || !obsoleteReason.trim()}>
+                  {isSubmittingObsolete ? 'Submitting…' : 'Submit request'}
+                </Button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
       <Dialog.Root open={showUploadModal} onOpenChange={(open) => open ? setShowUploadModal(true) : closeUploadModal()}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[100] bg-slate-950/50" />

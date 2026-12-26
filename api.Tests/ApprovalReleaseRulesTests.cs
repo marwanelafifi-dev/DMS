@@ -1,5 +1,8 @@
+using DMS.Api.Controllers;
 using DMS.Api.Models;
 using DMS.Api.Services;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -30,6 +33,56 @@ public class ApprovalReleaseRulesTests
         Assert.Equal(actorId, version.ApprovedById);
         Assert.Equal(now, version.ApprovedAt);
         Assert.Equal("approved", version.ApprovalComment);
+    }
+
+    [Theory]
+    [InlineData("final_release")]
+    [InlineData("vp_approval")]
+    public void Obsolete_approval_preserves_the_original_release_record(string stage)
+    {
+        var documentId = Guid.NewGuid();
+        var versionId = Guid.NewGuid();
+        var originalReleaser = Guid.NewGuid();
+        var releasedAt = DateTime.UtcNow.AddDays(-7);
+        var document = new DmsDocument { DocumentId = documentId, CurrentVersionId = versionId, Status = "released" };
+        var version = new DmsDocumentVersion
+        {
+            DocumentId = documentId, VersionId = versionId, Status = "released",
+            ApprovedById = originalReleaser, ApprovedAt = releasedAt, ApprovalComment = "Original release"
+        };
+        var approval = new DmsApprovalDocument
+        {
+            DocumentId = documentId, VersionId = versionId, CurrentStage = stage, IsObsoleteRequest = true
+        };
+
+        Assert.Null(ApprovalReleaseRules.Apply(approval, document, version, Guid.NewGuid(), "Obsolete decision", DateTime.UtcNow));
+
+        Assert.Equal("obsolete", document.Status);
+        Assert.Equal("obsolete", version.Status);
+        Assert.Equal("obsolete", approval.CurrentStage);
+        Assert.Equal("approved", approval.Status);
+        Assert.Equal(originalReleaser, version.ApprovedById);
+        Assert.Equal(releasedAt, version.ApprovedAt);
+        Assert.Equal("Original release", version.ApprovalComment);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Obsolete_request_rejects_a_missing_reason_before_lookup(string? reason)
+    {
+        var httpContext = new DefaultHttpContext();
+        httpContext.Items["UserId"] = Guid.NewGuid();
+        var controller = new ApprovalsController(null!, null!, null!, null!, null!, null!, NullLogger<ApprovalsController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext }
+        };
+
+        var response = await controller.RequestObsolescenceAsync(Guid.NewGuid(), new ObsoleteRequest(Guid.NewGuid(), reason));
+
+        var badRequest = Assert.IsType<BadRequestObjectResult>(response.Result);
+        Assert.Contains("Enter a reason", badRequest.Value?.ToString());
     }
 
     [Theory]

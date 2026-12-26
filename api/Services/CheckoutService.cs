@@ -22,7 +22,7 @@ public class CheckoutService(DmsContext context, AuditService auditService, ILog
                 return CheckoutResult.AlreadyCheckedOut($"Checked out by another user at {version.CheckedOutAt:g}");
 
             // Prevent checkout if already approved/released
-            if (version.Status == "released" || version.Status == "archived")
+            if (version.Status is "released" or "archived" or "obsolete")
                 return CheckoutResult.Invalid($"Cannot checkout {version.Status} documents");
 
             var newCheckout = !version.IsCheckedOut;

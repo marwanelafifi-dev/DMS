@@ -17,6 +17,7 @@ interface QueueDocument {
   fileName: string;
   description?: string | null;
   submissionNote?: string | null;
+  isObsoleteRequest?: boolean;
   ownerName: string;
   department: string;
   status: string;
@@ -540,7 +541,7 @@ function ApprovalQueueTable({
                         </span>
                       )}
                       {doc.submissionNote && (
-                        <span className="mt-0.5 block truncate text-xs italic text-blue-600 dark:text-blue-300" title={`Approval note: ${doc.submissionNote}`}>Note: {doc.submissionNote}</span>
+                        <span className="mt-0.5 block truncate text-xs italic text-blue-600 dark:text-blue-300" title={doc.submissionNote}>{doc.isObsoleteRequest ? 'Obsolete request: ' : 'Note: '}{doc.submissionNote}</span>
                       )}
                     </span>
                   </button>

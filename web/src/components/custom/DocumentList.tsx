@@ -121,6 +121,7 @@ interface DocumentListProps {
   onDownloadForEditing?: (docId: string) => void;
   onFilePermissions?: (docId: string) => void;
   onEdit?: (docId: string) => void;
+  onObsoleteRequest?: (document: MockLibraryDocument) => void;
   onDocumentAction?: (action: 'copy' | 'cut' | 'rename' | 'delete', docId: string) => void;
   canDownloadForEditing?: boolean;
   // The effective permissions for the folder currently being browsed — every
@@ -194,6 +195,7 @@ export function DocumentList({
   onDownloadForEditing,
   onFilePermissions,
   onEdit,
+  onObsoleteRequest,
   onDocumentAction,
   canDownloadForEditing = false,
   permissions,
@@ -659,7 +661,7 @@ export function DocumentList({
                   <button type="button" title="Preview file" onClick={(event) => { event.stopPropagation(); onDocumentClick(document.documentId); }} className="inline-flex h-9 w-9 items-center justify-center rounded-[4px] bg-[#2f3e83] text-white hover:bg-[#263472] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3f8bca]" aria-label={`Preview ${document.fileName}`}>
                     <Eye className="h-5 w-5" />
                   </button>
-                  <DropdownMenu.Root>
+                  <DropdownMenu.Root onOpenChange={(open) => { if (open) onRequestFolderPermissions?.(document.folderId); }}>
                     <DropdownMenu.Trigger asChild>
                       <button
                         type="button"
@@ -684,6 +686,13 @@ export function DocumentList({
                         >
                           <PencilLine className="h-4 w-4" /> Download for Editing
                         </DropdownMenu.Item>
+                        {document.status === 'released' && document.currentVersionId && onObsoleteRequest
+                          && (document.hasPendingObsoleteRequest || (getFolderPermissions ? getFolderPermissions(document.folderId) : permissions)?.submitForApproval) && (
+                          <DropdownMenu.Item className={rowMenuItemClass} disabled={document.hasPendingObsoleteRequest}
+                            onSelect={() => onObsoleteRequest(document)}>
+                            {document.hasPendingObsoleteRequest ? 'Obsolete Request Pending' : 'Obsolete Request'}
+                          </DropdownMenu.Item>
+                        )}
                         <DropdownMenu.Separator className="my-1 h-px bg-[#e2e8f0] dark:bg-slate-800" />
                         <DropdownMenu.Item
                           className={rowMenuItemClass}

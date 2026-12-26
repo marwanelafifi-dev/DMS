@@ -166,6 +166,36 @@ describe('Document Library', () => {
     expect(screen.getByRole('button', { name: 'Folder 2' })).toBeInTheDocument();
   });
 
+  it('requires a reason before submitting an obsolete request for a released document', async () => {
+    const user = userEvent.setup();
+    const documentId = '1c4073b6-b0ff-4df7-a37b-e7587b3114e1';
+    const versionId = '071baab6-0aa5-4f46-8c11-774574d26d4a';
+    const fileName = 'Released Procedure.pdf';
+    const date = '2026-12-26T10:00:00Z';
+    vi.mocked(apiClient.getDocuments).mockResolvedValue({ success: true, data: [{
+      documentId, currentVersionId: versionId, folderId: mockLibraryFolders[0].folderId, name: fileName, fileName,
+      status: 'released', createdAt: date, updatedAt: date, uploadedAt: date,
+    }] });
+    const request = vi.spyOn(apiClient, 'requestObsoleteDocument').mockResolvedValue({ success: true });
+
+    renderDocumentLibrary();
+    await user.click(await screen.findByRole('button', { name: `More actions for ${fileName}` }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Obsolete Request' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Obsolete Request' });
+    const reason = within(dialog).getByRole('textbox', { name: 'Reason for obsolescence' });
+    const submit = within(dialog).getByRole('button', { name: 'Submit request' });
+    expect(submit).toBeDisabled();
+    await user.type(reason, '   ');
+    expect(submit).toBeDisabled();
+    expect(request).not.toHaveBeenCalled();
+    await user.type(reason, 'Replaced by the revised procedure.');
+    await user.click(submit);
+
+    expect(request).toHaveBeenCalledWith(documentId, versionId, 'Replaced by the revised procedure.');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Obsolete Request' })).not.toBeInTheDocument());
+    request.mockRestore();
+  });
+
   it('keeps the master list export hidden for a folder administrator without Full Access', async () => {
     renderDocumentLibrary();
 

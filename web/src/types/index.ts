@@ -48,7 +48,8 @@ export interface Document {
   fileSize: number;
   versionLabel?: string | null;
   contentType: string;
-  status: 'draft' | 'pending_approval' | 'qa_review' | 'manager_review' | 'correction_in_progress' | 'qa_final_review' | 'vp_approval' | 'released' | 'rejected' | 'archived';
+  status: 'draft' | 'pending_approval' | 'qa_review' | 'manager_review' | 'correction_in_progress' | 'qa_final_review' | 'vp_approval' | 'released' | 'rejected' | 'archived' | 'obsolete';
+  hasPendingObsoleteRequest?: boolean;
   uploadedBy: string;
   uploadedByUser?: User;
   uploadedAt: string;
@@ -63,7 +64,7 @@ export interface Document {
   // Populated from the document's most recent approval batch (if any) — tells you
   // which stage of the C-Doc Workflow it's actually sitting in, since `status` above
   // only ever says the generic "pending_approval" for the whole review period.
-  approvalStage?: 'qa_review' | 'manager_review' | 'final_release' | 'vp_approval' | 'released' | 'rejected' | null;
+  approvalStage?: 'qa_review' | 'manager_review' | 'final_release' | 'vp_approval' | 'released' | 'rejected' | 'obsolete' | null;
   approvalStatus?: 'pending' | 'correction_requested' | 'approved' | 'rejected' | null;
   approvalId?: string | null;
   department?: string;

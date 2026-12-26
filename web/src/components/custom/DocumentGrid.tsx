@@ -31,6 +31,7 @@ export function DocumentGrid({
       released: 'success',
       rejected: 'error',
       archived: 'default',
+      obsolete: 'default',
     };
     return map[status];
   };

@@ -834,6 +834,18 @@ class APIClient {
     return data;
   }
 
+  async requestObsoleteDocument(documentId: string, versionId: string, reason: string) {
+    const { data } = await this.client.post<ApiResponse>(`/approvals/documents/${documentId}/obsolete-request`, { versionId, reason }, {
+      timeout: LONG_RUNNING_WORKFLOW_TIMEOUT_MS,
+    });
+    return data;
+  }
+
+  async rejectObsoleteRequest(approvalId: string, documentId: string, reason: string) {
+    const { data } = await this.client.post<ApiResponse>(`/approvals/${approvalId}/documents/${documentId}/reject-obsolete-request`, { reason });
+    return data;
+  }
+
   async getQaReviewQueue(params?: any) {
     const { data } = await this.client.get<ApiResponse>('/approvals/qa-review-queue', { params });
     return data;

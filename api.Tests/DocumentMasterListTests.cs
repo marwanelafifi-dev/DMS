@@ -18,6 +18,9 @@ public class DocumentMasterListTests
 
         Assert.Contains("LEFT JOIN", sql);
         Assert.Contains("deleted_at IS NULL", sql);
+        Assert.Contains("approved_by_id", sql);
+        Assert.Contains("approved_at", sql);
+        Assert.Contains("version_label", sql);
     }
 
     [Fact]
@@ -26,6 +29,8 @@ public class DocumentMasterListTests
         var rootId = Guid.NewGuid();
         var childId = Guid.NewGuid();
         var documentId = Guid.NewGuid();
+        var releasedAt = new DateTime(2026, 12, 23, 9, 0, 0, DateTimeKind.Utc);
+        var modifiedAt = releasedAt.AddDays(1);
         var paths = new Dictionary<Guid, string>
         {
             [rootId] = "Corporate / QMS",
@@ -33,9 +38,12 @@ public class DocumentMasterListTests
         };
         DocumentMasterListController.Entry[] entries =
         [
-            new(childId, Guid.NewGuid(), null, "Legacy document", null, "archived", null, null, null),
+            new(childId, Guid.NewGuid(), null, "Legacy document", null, "released", null, null, null,
+                null, modifiedAt, null, null),
             new(rootId, documentId, "000123", "QMS procedure", "Procedure", "pending_approval",
-                "=QMS Procedure.DOCX", "final_release", "pending")
+                "=QMS Procedure.DOCX", "final_release", "pending", "001.02", modifiedAt, releasedAt, "Previous reviewer"),
+            new(childId, Guid.NewGuid(), "000124", "Released procedure", "Procedure", "released",
+                "Released Procedure.pdf", null, null, "Rev B", modifiedAt, releasedAt, "QA Reviewer")
         ];
 
         var bytes = DocumentMasterListController.CreateWorkbook(entries, paths, paths[rootId], DateTime.UtcNow, 1);
@@ -50,9 +58,19 @@ public class DocumentMasterListTests
         Assert.False(documents.Cell("C2").HasFormula);
         Assert.Equal("DOCX", documents.Cell("D2").GetString());
         Assert.Equal("Final Review", documents.Cell("F2").GetString());
+        Assert.Equal(XLDataType.Text, documents.Cell("H2").DataType);
+        Assert.Equal("001.02", documents.Cell("H2").GetString());
+        Assert.True(documents.Cell("J2").IsEmpty());
+        Assert.True(documents.Cell("K2").IsEmpty());
         Assert.Equal(paths[childId], documents.Cell("G3").GetString());
         Assert.Equal("Legacy document", documents.Cell("C3").GetString());
         Assert.True(documents.Cell("A3").IsEmpty());
+        Assert.True(documents.Cell("J3").IsEmpty());
+        Assert.True(documents.Cell("K3").IsEmpty());
+        Assert.Equal("Rev B", documents.Cell("H4").GetString());
+        Assert.Equal(modifiedAt, documents.Cell("I4").GetDateTime());
+        Assert.Equal(releasedAt, documents.Cell("J4").GetDateTime());
+        Assert.Equal("QA Reviewer", documents.Cell("K4").GetString());
         Assert.Equal(1, workbook.Worksheet("Export Details").Cell("B5").GetValue<int>());
     }
 
@@ -65,6 +83,10 @@ public class DocumentMasterListTests
         using var workbook = new XLWorkbook(stream);
 
         Assert.Equal("Doc ID", workbook.Worksheet("Documents").Cell("A1").GetString());
+        Assert.Equal("Version", workbook.Worksheet("Documents").Cell("H1").GetString());
+        Assert.Equal("Last Modified (UTC)", workbook.Worksheet("Documents").Cell("I1").GetString());
+        Assert.Equal("Released Date (UTC)", workbook.Worksheet("Documents").Cell("J1").GetString());
+        Assert.Equal("Released By", workbook.Worksheet("Documents").Cell("K1").GetString());
         Assert.Equal(0, workbook.Worksheet("Export Details").Cell("B4").GetValue<int>());
     }
 }

@@ -29,6 +29,7 @@ public class DmsApprovalDocument
     // at submission time — distinct from QaNotes/ManagerNotes/ReleaseNotes,
     // which are the *reviewer's* notes at each later stage.
     public string? SubmissionNote { get; set; }
+    public bool IsObsoleteRequest { get; set; }
 
     // Navigation properties
     public DmsApproval? Approval { get; set; }

@@ -20,6 +20,7 @@ export const statusLabels: Record<MockLibraryDocument['status'], string> = {
   released: 'Released',
   rejected: 'Rejected',
   archived: 'Archived',
+  obsolete: 'Obsolete',
 };
 
 export const statusStyles: Record<MockLibraryDocument['status'], string> = {
@@ -33,4 +34,5 @@ export const statusStyles: Record<MockLibraryDocument['status'], string> = {
   released: 'bg-[#d8f5e4] text-[#17663f]',
   rejected: 'bg-[#fde1e2] text-[#9f2430]',
   archived: 'bg-slate-100 text-slate-500',
+  obsolete: 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200',
 };

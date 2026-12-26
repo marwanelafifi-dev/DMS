@@ -37,11 +37,13 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
     // by design (see the class-level comment above) — but a Deny-Read
     // override on the document's specific folder should still be able to
     // pull it back out of a reviewer's reach, per explicit follow-up request.
-    private async Task<ActionResult<object>?> RequireFolderReadAccessAsync(Guid userId, Guid documentId)
+    private async Task<ActionResult<object>?> RequireFolderReadAccessAsync(Guid userId, Guid documentId, bool requireDocumentRead)
     {
         var folderId = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => (Guid?)d.FolderId).FirstOrDefaultAsync();
         if (folderId.HasValue && !await HasFolderReadAccessAsync(context, accessOverrideService, userId, folderId.Value))
             return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have access to this document's folder" });
+        if (requireDocumentRead && (!folderId.HasValue || !await accessOverrideService.HasDocumentReadAccessAsync(userId, documentId, folderId.Value)))
+            return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have access to this document" });
         return null;
     }
 
@@ -55,6 +57,17 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
     private Task<bool> IsAssignedFolderVpAsync(Guid userId, Guid documentId) =>
         context.Documents.AnyAsync(d => d.DocumentId == documentId && context.FolderVps.Any(v => v.FolderId == d.FolderId && v.UserId == userId));
+
+    private async Task NotifyObsoleteDecisionAsync(DmsApprovalDocument workflow, Guid userId, string title, string? body)
+    {
+        var recipientIds = await context.ApprovalDocuments.AsNoTracking()
+            .Where(item => item.ApprovalDocumentId == workflow.ApprovalDocumentId)
+            .Select(item => new { Requester = item.Approval!.CreatedBy, Owner = item.Document!.OwnerId })
+            .SingleAsync();
+        await notificationService.NotifyAsync(recipientIds.Requester, userId, title, body, workflow.DocumentId, workflowNotification: true);
+        if (recipientIds.Owner != recipientIds.Requester)
+            await notificationService.NotifyAsync(recipientIds.Owner, userId, title, body, workflow.DocumentId, workflowNotification: true);
+    }
 
     private async Task<bool> HasEligibleFolderVpAsync(Guid documentId)
     {
@@ -184,7 +197,16 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
     /// stage/status tracking from here on — see 058_approval_document_stage_tracking.sql.
     /// </summary>
     [HttpPost("submit-batch")]
-    public async Task<ActionResult<object>> SubmitForApprovalAsync([FromBody] SubmitApprovalRequest request)
+    public Task<ActionResult<object>> SubmitForApprovalAsync([FromBody] SubmitApprovalRequest request) =>
+        SubmitWorkflowAsync(request, isObsoleteRequest: false);
+
+    [HttpPost("documents/{documentId:guid}/obsolete-request")]
+    public Task<ActionResult<object>> RequestObsolescenceAsync(Guid documentId, [FromBody] ObsoleteRequest request) =>
+        SubmitWorkflowAsync(new SubmitApprovalRequest([documentId], request.Reason?.Trim()), isObsoleteRequest: true,
+            expectedVersionId: request.VersionId);
+
+    private async Task<ActionResult<object>> SubmitWorkflowAsync(SubmitApprovalRequest request, bool isObsoleteRequest,
+        Guid? expectedVersionId = null)
     {
         try
         {
@@ -192,6 +214,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             if (request.DocumentIds is not { Count: > 0 })
                 return BadRequest(new { success = false, error = "Select at least one document for approval." });
+            if (isObsoleteRequest && string.IsNullOrWhiteSpace(request.ApprovalNotes))
+                return BadRequest(new { success = false, error = "Enter a reason for the obsolete request." });
+            if (isObsoleteRequest && (!expectedVersionId.HasValue || expectedVersionId == Guid.Empty))
+                return BadRequest(new { success = false, error = "A current version is required for an obsolete request." });
 
             // Validate every requested document exists. Ownership is not a
             // submission gate: Submit for Approval is an explicit effective
@@ -229,6 +255,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             // applicable File/Folder Permission override).
             foreach (var document in documents)
             {
+                if (isObsoleteRequest && !await accessOverrideService.HasDocumentReadAccessAsync(userId, document.DocumentId, document.FolderId))
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have permission to read this document" });
                 var routingError = await GetFolderApprovalRoutingErrorAsync(document.FolderId);
                 if (routingError != null)
                     return BadRequest(new { success = false, error = $"{document.Title}: {routingError}" });
@@ -238,6 +266,11 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 if (!await accessOverrideService.ResolveAsync(userId, document.DocumentId, document.FolderId, AccessOverrideActions.SubmitForApproval, roleAllows))
                     return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Submit for Approval permission" });
             }
+
+            if (isObsoleteRequest && documents.Any(d => d.Status != "released" || d.CurrentVersionId != expectedVersionId))
+                return Conflict(new { success = false, error = "The current released version has changed. Refresh the document before submitting an obsolete request." });
+            if (!isObsoleteRequest && documents.Any(d => d.Status == "obsolete"))
+                return Conflict(new { success = false, error = "Upload a new version before submitting an obsolete document for release." });
 
             // The workflow must review the current version, not merely the
             // most recently created historical version.
@@ -272,8 +305,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                     CurrentStage = "qa_review",
                     Status = "pending",
                     SubmissionNote = request.ApprovalNotes,
+                    IsObsoleteRequest = isObsoleteRequest,
                 });
 
+                if (isObsoleteRequest) continue;
                 // Keep the document/version status in sync with the batch's QA-review
                 // stage — this endpoint previously left both untouched, so the Document
                 // Library kept showing "Draft" even though the batch was already visible
@@ -286,19 +321,26 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             foreach (var document in documents)
             {
-                document.Status = "pending_approval";
+                if (!isObsoleteRequest) document.Status = "pending_approval";
                 document.UpdatedAt = DateTime.UtcNow;
             }
 
             context.Approvals.Add(approval);
-            auditService.StageEntry(userId, "DOCUMENT_SUBMITTED_FOR_APPROVAL", new
+            auditService.StageEntry(userId, isObsoleteRequest ? "DOCUMENT_OBSOLETE_REQUESTED" : "DOCUMENT_SUBMITTED_FOR_APPROVAL", new
             {
                 approvalId = approval.ApprovalId,
                 documentCount = documents.Count,
+                documentId = isObsoleteRequest ? (Guid?)documents[0].DocumentId : null,
+                versionId = expectedVersionId,
+                reason = isObsoleteRequest ? request.ApprovalNotes : null,
             });
             try
             {
                 await context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return Conflict(new { success = false, error = "The document changed before submission. Refresh the page and try again." });
             }
             catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "ux_dms_approval_documents_one_active_per_document" })
             {
@@ -314,7 +356,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             // already notifies the next stage's reviewers, but the very first
             // stage had no equivalent "something is waiting for you" ping.
             foreach (var document in documents)
-                await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, document.DocumentId, "A document is waiting for QA Review", document.Title, r => r.CanViewQaStage));
+                await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, document.DocumentId,
+                    isObsoleteRequest ? "An obsolete request is waiting for QA Review" : "A document is waiting for QA Review",
+                    document.Title, r => r.CanViewQaStage));
 
             return Ok(new
             {
@@ -369,6 +413,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             if (approvalDocument.Document != null && !await HasFolderReadAccessAsync(context, accessOverrideService, userId, approvalDocument.Document.FolderId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have access to this document's folder" });
+            if (approvalDocument.IsObsoleteRequest && (approvalDocument.Document == null
+                || !await accessOverrideService.HasDocumentReadAccessAsync(userId, documentId, approvalDocument.Document.FolderId)))
+                return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have access to this document" });
 
             var linkedTask = await GetOpenLinkedTaskAsync(documentId);
 
@@ -402,6 +449,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                     // field to receive it, so it was silently dropped on every
                     // submission ever made and never reached QA/Manager/Release.
                     approvalDocument.SubmissionNote,
+                    approvalDocument.IsObsoleteRequest,
                     fileName = approvalDocument.Version?.FileName ?? approvalDocument.Document?.Title ?? "Untitled document",
                     // Real gap found live: whatever the uploader typed into the
                     // document's own Description (the one place they can leave
@@ -428,6 +476,51 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
         }
     }
 
+    [HttpPost("{approvalId}/documents/{documentId}/reject-obsolete-request")]
+    public async Task<ActionResult<object>> RejectObsoleteRequestAsync(Guid approvalId, Guid documentId, [FromBody] ObsoleteRejectionRequest request)
+    {
+        var workflow = await context.ApprovalDocuments.FirstOrDefaultAsync(ad =>
+            ad.ApprovalId == approvalId && ad.DocumentId == documentId && ad.IsObsoleteRequest);
+        if (workflow == null)
+            return NotFound(new { success = false, error = "Obsolete request not found" });
+
+        var userId = GetCurrentUserId();
+        var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, requireDocumentRead: true);
+        if (folderCheck != null) return folderCheck;
+
+        var role = await GetPageAccessRoleAsync(context, userId);
+        var canReject = role?.CanReject == true && (workflow.CurrentStage switch
+        {
+            "qa_review" => role.CanViewQaStage,
+            "manager_review" => role.CanViewManagerStage && await IsFolderOwnerOrManagerAsync(userId, documentId),
+            "final_release" => role.CanViewFinalReleaseStage,
+            "vp_approval" => role.CanViewVpApprovalStage && await IsAssignedFolderVpAsync(userId, documentId),
+            _ => false
+        });
+        if (!canReject)
+            return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have permission to reject this obsolete request at its current stage" });
+        if (workflow.Status != "pending")
+            return Conflict(new { success = false, error = "This obsolete request is no longer awaiting a decision." });
+        if (string.IsNullOrWhiteSpace(request.Reason))
+            return BadRequest(new { success = false, error = "Enter a reason for rejection." });
+
+        var stage = workflow.CurrentStage;
+        var reason = request.Reason.Trim();
+        workflow.CurrentStage = "rejected";
+        workflow.Status = "rejected";
+        workflow.UpdatedAt = DateTime.UtcNow;
+        try
+        {
+            await auditService.LogAsync(userId, "DOCUMENT_OBSOLETE_REQUEST_REJECTED", new { approvalId, documentId, workflow.VersionId, stage, reason });
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Conflict(new { success = false, error = "The obsolete request changed. Refresh the workflow before deciding." });
+        }
+        await NotifyAfterCommitAsync(() => NotifyObsoleteDecisionAsync(workflow, userId, "Obsolete request rejected", reason));
+        return Ok(new { success = true });
+    }
+
     // Per explicit request: a reviewer with an explicit folder-level Deny
     // shouldn't see (or be able to act on) documents from that folder in the
     // approval queue, even though CanApprove/CanViewXStage are otherwise
@@ -448,7 +541,9 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             // Defensive consistency guard for rows created before the library
             // bulk-action synchronization fix: a document already released or
             // rejected can never still be actionable in a review queue.
-            .Where(ad => ad.Document!.Status != "released" && ad.Document!.Status != "rejected")
+            .Where(ad => ad.IsObsoleteRequest
+                ? ad.Document!.Status == "released" && ad.VersionId == ad.Document.CurrentVersionId
+                : ad.Document!.Status != "released" && ad.Document.Status != "rejected" && ad.Document.Status != "obsolete")
             .Where(ad => accessibleFolderIds == null || accessibleFolderIds.Contains(ad.Document!.FolderId))
             .Include(ad => ad.Approval).ThenInclude(a => a!.CreatedByUser)
             .Include(ad => ad.Document).ThenInclude(d => d!.Owner)
@@ -460,6 +555,18 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
         var canMonitorAllVp = stage == "vp_approval" && (await GetPageAccessRoleAsync(context, userId))?.BypassFolderPermissions == true;
         if (stage == "vp_approval")
             query = VpApprovalVisibilityRules.ApplyQueueScope(query, context.FolderVps.AsNoTracking(), userId, canMonitorAllVp);
+
+        if (accessibleFolderIds != null)
+        {
+            var obsoleteRequests = await query.Where(ad => ad.IsObsoleteRequest)
+                .Select(ad => new { ad.DocumentId, ad.Document!.FolderId }).ToListAsync();
+            var hiddenDocumentIds = new List<Guid>();
+            foreach (var request in obsoleteRequests)
+                if (!await accessOverrideService.HasDocumentReadAccessAsync(userId, request.DocumentId, request.FolderId))
+                    hiddenDocumentIds.Add(request.DocumentId);
+            if (hiddenDocumentIds.Count > 0)
+                query = query.Where(ad => !ad.IsObsoleteRequest || !hiddenDocumentIds.Contains(ad.DocumentId));
+        }
 
         query = query.OrderByDescending(ad => ad.UpdatedAt);
 
@@ -607,7 +714,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument == null)
                 return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanApprove))
@@ -638,8 +745,13 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 notes = request.Notes,
             });
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review.", workflowNotification: true));
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review."));
+            if (approvalDocument.IsObsoleteRequest)
+                await NotifyAfterCommitAsync(() => NotifyObsoleteDecisionAsync(approvalDocument, userId, "QA accepted the obsolete request", "Now moving to Manager Review."));
+            else
+            {
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review.", workflowNotification: true));
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was accepted by QA", "Now moving to Manager Review."));
+            }
 
             await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Manager Review", acceptedDocTitle, r => r.CanViewManagerStage, folderManagersOnly: true));
 
@@ -676,8 +788,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument == null)
                 return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
+            if (approvalDocument.IsObsoleteRequest)
+                return Conflict(new { success = false, error = "Use Reject Obsolete Request to decline this request." });
 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanReject))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Reject permission" });
@@ -771,7 +885,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument == null)
                 return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
 
             if (!await IsFolderOwnerOrManagerAsync(userId, documentId))
@@ -805,8 +919,13 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 notes = request.Notes,
             });
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release.", workflowNotification: true));
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release."));
+            if (approvalDocument.IsObsoleteRequest)
+                await NotifyAfterCommitAsync(() => NotifyObsoleteDecisionAsync(approvalDocument, userId, "The Manager approved the obsolete request", "Now moving to Final Quality."));
+            else
+            {
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release.", workflowNotification: true));
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was approved by the Manager", "Now moving to Final Release."));
+            }
 
             await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for Final Release", managerApprovedDocTitle, r => r.CanViewFinalReleaseStage));
 
@@ -843,8 +962,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument == null)
                 return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
+            if (approvalDocument.IsObsoleteRequest)
+                return Conflict(new { success = false, error = "Use Reject Obsolete Request to decline this request." });
 
             if (!await IsFolderOwnerOrManagerAsync(userId, documentId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's owner or assigned managers can reject this document" });
@@ -944,8 +1065,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument == null)
                 return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
+            if (approvalDocument.IsObsoleteRequest)
+                return Conflict(new { success = false, error = "Use Reject Obsolete Request to decline this request." });
 
             if (!await IsFolderOwnerOrManagerAsync(userId, documentId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Only this folder's owner or assigned managers can correct this document" });
@@ -1059,7 +1182,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument == null)
                 return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanApprove))
@@ -1093,7 +1216,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             // the way.
             await CompleteOpenTasksForApprovalAsync(approvalId, documentId, userId);
 
-            await auditService.LogAsync(userId, "QA_FINAL_RELEASE", new
+            await auditService.LogAsync(userId, approvalDocument.IsObsoleteRequest ? "QA_FINAL_MARKED_OBSOLETE" : "QA_FINAL_RELEASE", new
             {
                 approvalId,
                 documentId,
@@ -1102,8 +1225,13 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 sha256Hash = releasedVersion.Sha256Hash,
             });
 
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released", workflowNotification: true));
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released"));
+            if (approvalDocument.IsObsoleteRequest)
+                await NotifyAfterCommitAsync(() => NotifyObsoleteDecisionAsync(approvalDocument, userId, "Document marked obsolete", request.ReleaseNotes));
+            else
+            {
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released", workflowNotification: true));
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released"));
+            }
 
             return Ok(new
             {
@@ -1138,7 +1266,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             var approvalDocument = await context.ApprovalDocuments.FirstOrDefaultAsync(ad => ad.ApprovalId == approvalId && ad.DocumentId == documentId);
             if (approvalDocument == null) return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanApprove))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Approve permission" });
@@ -1159,8 +1287,13 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.ReleaseNotes = request.ReleaseNotes;
             var title = await context.Documents.Where(d => d.DocumentId == documentId).Select(d => d.Title).FirstOrDefaultAsync();
             await auditService.LogAsync(userId, "QA_ROUTED_TO_VP_APPROVAL", new { approvalId, documentId, notes = request.ReleaseNotes });
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval.", workflowNotification: true));
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval."));
+            if (approvalDocument.IsObsoleteRequest)
+                await NotifyAfterCommitAsync(() => NotifyObsoleteDecisionAsync(approvalDocument, userId, "The obsolete request requires VP approval", request.ReleaseNotes));
+            else
+            {
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval.", workflowNotification: true));
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document requires VP approval", "Quality completed its final review and routed it to VP Approval."));
+            }
             await NotifyAfterCommitAsync(() => notificationService.NotifyStageReviewersAsync(userId, documentId, "A document is waiting for VP Approval", title, r => r.CanViewVpApprovalStage, folderVpsOnly: true));
 
             return Ok(new { success = true, data = new { approvalDocument.ApprovalId, approvalDocument.DocumentId, approvalDocument.CurrentStage, approvalDocument.Status, approvalDocument.ReleaseNotes } });
@@ -1178,7 +1311,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             var approvalDocument = await context.ApprovalDocuments.FirstOrDefaultAsync(ad => ad.ApprovalId == approvalId && ad.DocumentId == documentId);
             if (approvalDocument == null) return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanApprove))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Approve permission" });
@@ -1199,9 +1332,15 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (releaseError != null) return Conflict(new { success = false, error = releaseError });
             approvalDocument.VpNotes = request.ReleaseNotes;
             await CompleteOpenTasksForApprovalAsync(approvalId, documentId, userId);
-            await auditService.LogAsync(userId, "VP_APPROVED_AND_RELEASED", new { approvalId, documentId, versionId = releasedVersion!.VersionId, notes = request.ReleaseNotes, sha256Hash = releasedVersion.Sha256Hash });
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released after VP approval", workflowNotification: true));
-            await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released after VP approval"));
+            await auditService.LogAsync(userId, approvalDocument.IsObsoleteRequest ? "VP_APPROVED_AND_MARKED_OBSOLETE" : "VP_APPROVED_AND_RELEASED",
+                new { approvalId, documentId, versionId = releasedVersion!.VersionId, notes = request.ReleaseNotes, sha256Hash = releasedVersion.Sha256Hash });
+            if (approvalDocument.IsObsoleteRequest)
+                await NotifyAfterCommitAsync(() => NotifyObsoleteDecisionAsync(approvalDocument, userId, "Document marked obsolete after VP approval", request.ReleaseNotes));
+            else
+            {
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentOwnerAsync(documentId, userId, "Your document was released after VP approval", workflowNotification: true));
+                await NotifyAfterCommitAsync(() => notificationService.NotifyDocumentSubmitterAsync(documentId, userId, "Your document was released after VP approval"));
+            }
             return Ok(new { success = true, data = new { approvalDocument.ApprovalId, approvalDocument.DocumentId, approvalDocument.CurrentStage, approvalDocument.Status, approvalDocument.VpNotes } });
         }
         catch (Exception ex) { return BadRequest(new { success = false, error = ex.Message }); }
@@ -1225,8 +1364,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument == null)
                 return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
+            if (approvalDocument.IsObsoleteRequest)
+                return Conflict(new { success = false, error = "Use Reject Obsolete Request to decline this request." });
 
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanReject))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Reject permission" });
@@ -1312,8 +1453,10 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             var approvalDocument = await context.ApprovalDocuments.FirstOrDefaultAsync(ad => ad.ApprovalId == approvalId && ad.DocumentId == documentId);
             if (approvalDocument == null) return NotFound(new { success = false, error = "Approval document not found" });
 
-            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId);
+            var folderCheck = await RequireFolderReadAccessAsync(userId, documentId, approvalDocument.IsObsoleteRequest);
             if (folderCheck != null) return folderCheck;
+            if (approvalDocument.IsObsoleteRequest)
+                return Conflict(new { success = false, error = "Use Reject Obsolete Request to decline this request." });
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanReject))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have Reject permission" });
             if (!await CurrentUserHasStageAccessAsync(userId, r => r.CanViewVpApprovalStage))
@@ -1361,6 +1504,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             // uploader's own note/context at all without opening Review.
             description = document?.Description,
             submissionNote = approvalDocument.SubmissionNote,
+            approvalDocument.IsObsoleteRequest,
             ownerName = document?.Owner?.FullName ?? "Unknown owner",
             department = document?.Department ?? "Not assigned",
             status = document?.Status ?? "pending",
@@ -1372,6 +1516,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
 // Request DTOs
 public record SubmitApprovalRequest(List<Guid> DocumentIds, string? ApprovalNotes = null);
+public record ObsoleteRequest(Guid VersionId, string? Reason);
+public record ObsoleteRejectionRequest(string? Reason);
 public record QaActionRequest(string? Notes = null);
 public record QaCorrectionRequest(string TaskTitle, string TaskDescription, DateTime DueDate, Guid? AssignToUserId = null, Guid? AssignToGroupId = null, string? Notes = null, string? TaskType = null, string? Priority = null);
 public record ManagerActionRequest(string? Notes = null);

@@ -28,6 +28,7 @@ interface ApprovalDocumentDetail {
   canMakeVpDecision?: boolean;
   description?: string | null;
   submissionNote?: string | null;
+  isObsoleteRequest?: boolean;
   fileName: string;
   ownerName: string;
   department?: string | null;
@@ -57,6 +58,7 @@ const STAGE_LABEL: Record<string, string> = {
   vp_approval: 'VP Approval (Stage 4)',
   released: 'Released',
   rejected: 'Rejected',
+  obsolete: 'Obsolete',
 };
 
 function formatBytes(bytes?: number | null) {
@@ -83,7 +85,7 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Shared decision-form state
-  const [mode, setMode] = useState<'view' | 'accept' | 'route-vp' | 'correction' | 'self-correct'>('view');
+  const [mode, setMode] = useState<'view' | 'accept' | 'route-vp' | 'correction' | 'self-correct' | 'reject-obsolete'>('view');
   const [notes, setNotes] = useState('');
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDescription, setTaskDescription] = useState('');
@@ -158,6 +160,8 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
   };
 
   const docIdResolved = Boolean(docId.trim());
+  const isObsoleteRequest = item?.isObsoleteRequest === true;
+  const openRejectionForm = () => setMode(isObsoleteRequest ? 'reject-obsolete' : 'correction');
 
   const handleGenerateDocId = async () => {
     setDocIdBusy(true);
@@ -395,8 +399,17 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
 
               {item.submissionNote && (
                 <div className="rounded border border-blue-200 bg-blue-50 p-3 text-sm dark:border-blue-900 dark:bg-blue-900/20">
-                  <p><span className="font-medium text-navy-900 dark:text-white">Approval note (from submitter):</span> {item.submissionNote}</p>
+                  <p className="whitespace-pre-wrap"><span className="font-medium text-navy-900 dark:text-white">{isObsoleteRequest ? 'Obsolete request reason:' : 'Approval note (from submitter):'}</span> {item.submissionNote}</p>
                 </div>
+              )}
+
+              {isObsoleteRequest && mode === 'reject-obsolete' && (
+                <DecisionForm title="Reject obsolete request" onCancel={resetForm}
+                  onSubmit={() => void runAction(() => apiClient.rejectObsoleteRequest(approvalId, documentId, notes.trim()))}
+                  submitLabel="Reject Request" isSubmitting={isSubmitting} submitDisabled={!canReject || !notes.trim()}>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">The document will remain released.</p>
+                  <TextAreaField label="Rejection reason" value={notes} onChange={setNotes} />
+                </DecisionForm>
               )}
 
               {(item.qaNotes || item.managerNotes || item.releaseNotes || item.vpNotes) && (
@@ -421,8 +434,8 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                   <Button onClick={() => setMode('accept')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} className="flex-1">
                     <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Accept &amp; Send to Manager
                   </Button>
-                  <Button onClick={() => setMode('correction')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
-                    <FileX2 className="mr-1.5 inline h-4 w-4" /> Request Correction
+                  <Button onClick={openRejectionForm} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
+                    <FileX2 className="mr-1.5 inline h-4 w-4" /> {isObsoleteRequest ? 'Reject Obsolete Request' : 'Request Correction'}
                   </Button>
                 </div>
               )}
@@ -434,10 +447,10 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                   onSubmit={handleQaAccept}
                   submitLabel="Confirm Accept"
                   isSubmitting={isSubmitting}
-                  submitDisabled={!docIdResolved || !canApprove || item?.blocked}
-                  submitTitle={!canApprove ? 'Your role does not have Approve permission' : 'This document needs a Document ID before QA can accept'}
+                  submitDisabled={(!isObsoleteRequest && !docIdResolved) || !canApprove || item?.blocked}
+                  submitTitle={!canApprove ? 'Your role does not have Approve permission' : !isObsoleteRequest && !docIdResolved ? 'This document needs a Document ID before QA can accept' : undefined}
                 >
-                  <DocIdResolutionPanel
+                  {!isObsoleteRequest && <DocIdResolutionPanel
                     fileName={item.fileName}
                     docId={docId}
                     manualDocIdInput={manualDocIdInput}
@@ -446,7 +459,7 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                     onGenerate={handleGenerateDocId}
                     onSave={handleSetDocId}
                     isSubmitting={isSubmitting}
-                  />
+                  />}
                   <TextAreaField label="Notes (optional)" value={notes} onChange={setNotes} />
                 </DecisionForm>
               )}
@@ -477,18 +490,18 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                   <Button onClick={() => setMode('accept')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} className="flex-1">
                     <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Approve
                   </Button>
-                  <Button onClick={() => setMode('correction')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
-                    <FileX2 className="mr-1.5 inline h-4 w-4" /> Reject — Assign Correction Task
+                  <Button onClick={openRejectionForm} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
+                    <FileX2 className="mr-1.5 inline h-4 w-4" /> {isObsoleteRequest ? 'Reject Obsolete Request' : 'Reject — Assign Correction Task'}
                   </Button>
-                  <Button onClick={() => setMode('self-correct')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
+                  {!isObsoleteRequest && <Button onClick={() => setMode('self-correct')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
                     <Upload className="mr-1.5 inline h-4 w-4" /> Reject — Fix It Myself
-                  </Button>
+                  </Button>}
                 </div>
               )}
 
               {item.currentStage === 'manager_review' && mode === 'accept' && (
                 <DecisionForm
-                  title="Approve for Final Release"
+                  title={isObsoleteRequest ? 'Approve for Final Quality review' : 'Approve for Final Release'}
                   onCancel={resetForm}
                   onSubmit={handleManagerApprove}
                   submitLabel="Confirm Approve"
@@ -547,17 +560,17 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
               {item.currentStage === 'final_release' && mode === 'view' && (
                 <div className="space-y-3">
                   <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
-                    Choose the controlled release path: release now, or route this document to VP Approval when executive sign-off is required.
+                    {isObsoleteRequest ? 'Approve the obsolete request here, or route it to VP Approval when executive sign-off is required.' : 'Choose the controlled release path: release now, or route this document to VP Approval when executive sign-off is required.'}
                   </p>
                   <div className="flex flex-wrap gap-3">
                   <Button onClick={() => setMode('accept')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} className="flex-1">
-                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Release
+                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> {isObsoleteRequest ? 'Mark Obsolete' : 'Release'}
                   </Button>
                   <Button onClick={() => setMode('route-vp')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} variant="secondary" className="flex-1">
                     <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Route to VP Approval
                   </Button>
-                  <Button onClick={() => setMode('correction')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
-                    <FileX2 className="mr-1.5 inline h-4 w-4" /> Reject — Assign Correction Task
+                  <Button onClick={openRejectionForm} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
+                    <FileX2 className="mr-1.5 inline h-4 w-4" /> {isObsoleteRequest ? 'Reject Obsolete Request' : 'Reject — Assign Correction Task'}
                   </Button>
                   </div>
                 </div>
@@ -565,15 +578,15 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
 
               {item.currentStage === 'final_release' && mode === 'accept' && (
                 <DecisionForm
-                  title="Release document"
+                  title={isObsoleteRequest ? 'Mark document obsolete' : 'Release document'}
                   onCancel={resetForm}
                   onSubmit={handleFinalRelease}
-                  submitLabel="Release Document"
+                  submitLabel={isObsoleteRequest ? 'Confirm Obsolete' : 'Release Document'}
                   isSubmitting={isSubmitting}
                   submitDisabled={!canApprove || item?.blocked}
                   submitTitle={!canApprove ? 'Your role does not have Approve permission' : undefined}
                 >
-                  <TextAreaField label="Release notes (optional)" value={releaseNotes} onChange={setReleaseNotes} />
+                  <TextAreaField label={isObsoleteRequest ? 'Decision notes (optional)' : 'Release notes (optional)'} value={releaseNotes} onChange={setReleaseNotes} />
                 </DecisionForm>
               )}
 
@@ -613,16 +626,16 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
               {item.currentStage === 'vp_approval' && item.canMakeVpDecision === true && mode === 'view' && (
                 <div className="flex flex-wrap gap-3">
                   <Button onClick={() => setMode('accept')} disabled={isSubmitting || !canApprove || item?.blocked} title={!canApprove ? 'Your role does not have Approve permission' : undefined} className="flex-1">
-                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> Approve &amp; Release
+                    <FileCheck2 className="mr-1.5 inline h-4 w-4" /> {isObsoleteRequest ? 'Mark Obsolete' : 'Approve & Release'}
                   </Button>
-                  <Button onClick={() => setMode('correction')} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
-                    <FileX2 className="mr-1.5 inline h-4 w-4" /> Request Correction
+                  <Button onClick={openRejectionForm} disabled={isSubmitting || !canReject} title={!canReject ? 'Your role does not have Reject permission' : undefined} variant="secondary" className="flex-1">
+                    <FileX2 className="mr-1.5 inline h-4 w-4" /> {isObsoleteRequest ? 'Reject Obsolete Request' : 'Request Correction'}
                   </Button>
                 </div>
               )}
 
               {item.currentStage === 'vp_approval' && mode === 'accept' && (
-                <DecisionForm title="Approve and release" onCancel={resetForm} onSubmit={handleVpApproveRelease} submitLabel="Approve & Release" isSubmitting={isSubmitting} submitDisabled={!canApprove || item?.blocked} submitTitle={!canApprove ? 'Your role does not have Approve permission' : undefined}>
+                <DecisionForm title={isObsoleteRequest ? 'Mark document obsolete' : 'Approve and release'} onCancel={resetForm} onSubmit={handleVpApproveRelease} submitLabel={isObsoleteRequest ? 'Confirm Obsolete' : 'Approve & Release'} isSubmitting={isSubmitting} submitDisabled={!canApprove || item?.blocked} submitTitle={!canApprove ? 'Your role does not have Approve permission' : undefined}>
                   <TextAreaField label="VP approval notes (optional)" value={releaseNotes} onChange={setReleaseNotes} />
                 </DecisionForm>
               )}
@@ -636,6 +649,8 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                   Released.
                 </div>
               )}
+              {isObsoleteRequest && item.currentStage === 'obsolete' && <p className="text-sm">Document marked obsolete.</p>}
+              {isObsoleteRequest && item.currentStage === 'rejected' && <p className="text-sm">Obsolete request rejected.</p>}
             </>
           )}
         </div>

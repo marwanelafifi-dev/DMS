@@ -8,12 +8,28 @@ internal static class ApprovalReleaseRules
 {
     internal static string? Apply(DmsApprovalDocument approval, DmsDocument document, DmsDocumentVersion? version, Guid userId, string? notes, DateTime now)
     {
+        var action = approval.IsObsoleteRequest ? "marking it obsolete" : "releasing it";
         if (document.CurrentVersionId != approval.VersionId)
-            return "The current file has changed. Refresh the workflow and review the current version before releasing it.";
+            return $"The current file has changed. Refresh the workflow and review the current version before {action}.";
         if (version == null || version.VersionId != approval.VersionId || version.DocumentId != document.DocumentId)
             return "The reviewed version is unavailable.";
         if (version.IsCheckedOut)
-            return "Check in the reviewed version before releasing it.";
+            return $"Check in the reviewed version before {action}.";
+
+        if (approval.IsObsoleteRequest)
+        {
+            if (document.Status != "released")
+                return "Only a released document can be marked obsolete.";
+
+            version.Status = "obsolete";
+            version.UpdatedAt = now;
+            document.Status = "obsolete";
+            document.UpdatedAt = now;
+            approval.CurrentStage = "obsolete";
+            approval.Status = "approved";
+            approval.UpdatedAt = now;
+            return null;
+        }
 
         version.Status = "released";
         version.ApprovedById = userId;
