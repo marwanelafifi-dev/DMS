@@ -1,5 +1,11 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-26 — Document origin required marker and preview ownership
+
+- **Edit Document** marks **Document Origin** as required. **Internal** remains the default, and the dropdown offers **Internal** and **External**.
+- The document list and detail API responses include the saved owner's ID and name. Previews opened directly from a file link now show that owner. If the owner is unavailable, the preview shows **Unknown owner**. The fix changes how ownership is displayed and leaves the saved owner IDs intact.
+- Rebuild `api` and `web` on Ubuntu. This fix requires no new database migration. Verification passed locally for 62 API tests, 10 targeted frontend tests, and TypeScript checks.
+
 ## 2026-12-26 — Certificate document category
 
 - Migration [149](infra/db/init/149_certificate_document_category.sql) adds **Certificate** to the **Document Category** dropdown for uploads and metadata edits. Existing category entries are preserved, including a Certificate entry with different capitalization.

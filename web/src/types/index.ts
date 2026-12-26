@@ -32,6 +32,7 @@ export interface Folder {
 
 // Document
 export type DocumentOrigin = 'Internal' | 'External';
+export type DocumentOwner = Pick<User, 'userId' | 'fullName'>;
 
 export interface Document {
   documentId: string;
@@ -41,7 +42,7 @@ export interface Document {
   originalDocumentId?: string | null;
   hasDocId?: boolean;
   ownerId?: string;
-  owner?: User;
+  owner?: DocumentOwner;
   folder?: Folder;
   name: string;
   title?: string; // Alias for name

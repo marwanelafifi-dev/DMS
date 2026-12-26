@@ -215,8 +215,8 @@ export function EditDocumentModal({ documentId, fileName: initialFileName, isEvi
                 </Field>
               </div>
               <label className="block text-sm font-medium text-navy-900 dark:text-white">
-                Document Origin
-                <select value={documentOrigin} onChange={(e) => setDocumentOrigin(e.target.value === 'External' ? 'External' : 'Internal')}
+                Document Origin <span className="text-red-500" aria-hidden="true">*</span>
+                <select required value={documentOrigin} onChange={(e) => setDocumentOrigin(e.target.value === 'External' ? 'External' : 'Internal')}
                   className={`mt-1 ${inputClass}`}>
                   <option value="Internal">Internal</option>
                   <option value="External">External</option>

@@ -1,4 +1,4 @@
-import type { Document, Folder, User } from '../types';
+import type { Document, DocumentOwner, Folder, User } from '../types';
 
 export const requiredLibraryExtensions = ['txt', 'doc', 'docx', 'xlsx', 'pptx', 'pdf', 'png'] as const;
 
@@ -32,7 +32,7 @@ export interface MockLibraryDocument extends Document {
   extension: LibraryFileExtension;
   folderName: string;
   department: string;
-  owner: User;
+  owner: DocumentOwner;
   createdAt: string;
   modifiedAt: string;
   tags: string[];
@@ -340,7 +340,7 @@ export function createUnavailableLibraryDocument(source: Document, message: stri
     extension,
     status: resolveLibraryStatus(source),
     department: source.department ?? 'General',
-    owner: source.owner ?? source.uploadedByUser ?? owner,
+    owner: source.owner ?? { userId: source.ownerId ?? '', fullName: 'Unknown owner' },
     createdAt: source.createdAt ?? source.uploadedAt,
     modifiedAt: source.modifiedAt ?? source.updatedAt,
     tags: source.tags ?? [],

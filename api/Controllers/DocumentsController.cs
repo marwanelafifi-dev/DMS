@@ -145,6 +145,7 @@ public class DocumentsController(
                     HasDocId = !string.IsNullOrWhiteSpace(document.OriginalDocumentId),
                     document.TrackingCode,
                     document.OwnerId,
+                    Owner = document.Owner == null ? null : new { document.Owner!.UserId, document.Owner!.FullName },
                     UploadedBy = document.OwnerId,
                     document.FolderId,
                     // Keep the version identifier and the joined file
@@ -250,7 +251,7 @@ public class DocumentsController(
             var documentsWithStage = documents.Select(d => new
             {
                 d.DocumentId, d.Name, d.Title, d.Status, d.Description, d.Tags, d.Department, d.Category,
-                d.OriginalDocumentId, d.HasDocId, d.TrackingCode, d.OwnerId, d.UploadedBy, d.FolderId, d.CurrentVersionId, d.DocumentOrigin,
+                d.OriginalDocumentId, d.HasDocId, d.TrackingCode, d.OwnerId, d.Owner, d.UploadedBy, d.FolderId, d.CurrentVersionId, d.DocumentOrigin,
                 d.FileName, d.FileSize, d.ContentType, d.VersionLabel, d.CheckoutStatus, d.CheckedOutBy, d.CheckedOutByName,
                 d.CheckedOutAt, d.UploadedAt, d.CreatedAt, d.UpdatedAt,
                 EvidenceCycleNames = evidenceCycleNamesByDocument.GetValueOrDefault(d.DocumentId, Array.Empty<string>()),
@@ -277,12 +278,19 @@ public class DocumentsController(
     {
         try
         {
-            var document = await context.Documents
-                .FirstOrDefaultAsync(d => d.DocumentId == id);
+            var result = await context.Documents
+                .Where(d => d.DocumentId == id)
+                .Select(d => new
+                {
+                    Document = d,
+                    Owner = d.Owner == null ? null : new { d.Owner.UserId, d.Owner.FullName }
+                })
+                .FirstOrDefaultAsync();
 
-            if (document == null)
+            if (result == null)
                 return NotFound(new { success = false, error = "Document not found" });
 
+            var document = result.Document;
             var isOperationalEvidence = string.Equals(document.Category, "Evidence", StringComparison.OrdinalIgnoreCase)
                 && await context.Folders.AnyAsync(f => f.FolderId == document.FolderId && f.Name.ToLower() == "evidences");
             var versions = await context.DocumentVersions
@@ -405,6 +413,7 @@ public class DocumentsController(
                     HasDocId = !string.IsNullOrWhiteSpace(document.OriginalDocumentId),
                     document.TrackingCode,
                     document.OwnerId,
+                    result.Owner,
                     UploadedBy = document.OwnerId,
                     document.FolderId,
                     CurrentVersionId = currentVersion?.VersionId,

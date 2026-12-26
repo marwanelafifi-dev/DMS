@@ -607,10 +607,7 @@ export function Documents() {
       ]);
       if (!response.data || !Array.isArray(response.data)) return;
 
-      // The API only returns ownerId (a GUID) on documents, not a nested owner
-      // object — without resolving it here, createUnavailableLibraryDocument's
-      // fallback kicks in and every single document shows the same placeholder
-      // owner regardless of who actually uploaded it.
+      // Older API responses can still resolve the owner by ID from the directory.
       const userById = new Map<string, User>(
         (usersResponse.data || []).map((user: User) => [user.userId, user]),
       );
@@ -619,7 +616,7 @@ export function Documents() {
         createUnavailableLibraryDocument(
           {
             ...document,
-            owner: (document.ownerId ? userById.get(document.ownerId) : undefined) ?? document.owner,
+            owner: document.owner ?? (document.ownerId ? userById.get(document.ownerId) : undefined),
             folder: knownFolders.find((folder) => folder.folderId === document.folderId),
           },
           'A browser preview is not available after reloading this document. Download the read-only source to view it locally.',

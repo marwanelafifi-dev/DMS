@@ -76,6 +76,7 @@ describe('EditDocumentModal draft recovery', () => {
     render(<EditDocumentModal documentId="legacy" fileName="Legacy.pdf" onClose={vi.fn()} onSaved={vi.fn()} />);
 
     const origin = await screen.findByRole('combobox', { name: 'Document Origin' });
+    expect(origin).toBeRequired();
     expect(origin).toHaveValue('Internal');
     const save = screen.getByRole('button', { name: 'Save Changes' });
     expect(save).toBeDisabled();

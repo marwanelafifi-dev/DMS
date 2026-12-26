@@ -739,6 +739,8 @@ describe('Document Library', () => {
     const persistedOfficeDocument = {
       documentId: '11111111-1111-4111-8111-111111111111',
       currentVersionId: '22222222-2222-4222-8222-222222222222',
+      ownerId: '33333333-3333-4333-8333-333333333333',
+      owner: { userId: '33333333-3333-4333-8333-333333333333', fullName: 'Tamer Elsherif' },
       folderId: 'folder-1',
       name: 'Large legacy document',
       title: 'Large legacy document',
@@ -775,6 +777,8 @@ describe('Document Library', () => {
     expect(fetchDocumentFile).not.toHaveBeenCalled();
     expect(clientConversion).not.toHaveBeenCalled();
     expect(apiClient.getDocuments).not.toHaveBeenCalled();
+    expect(await screen.findByText('Tamer Elsherif')).toBeInTheDocument();
+    expect(screen.queryByText('A. Khaled')).not.toBeInTheDocument();
   });
 
   it('routes a persisted legacy Excel workbook through PDF conversion', async () => {

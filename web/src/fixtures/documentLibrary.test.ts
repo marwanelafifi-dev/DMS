@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createUnavailableLibraryDocument,
   mockLibraryDocuments,
   mockLibraryFolders,
   requiredLibraryExtensions,
@@ -7,6 +8,15 @@ import {
 } from './documentLibrary';
 
 describe('document library mock data', () => {
+  it('keeps a missing live owner distinct from the uploader and fixture owners', () => {
+    const fixture = mockLibraryDocuments[0];
+    const liveDocument = createUnavailableLibraryDocument({
+      ...fixture, owner: undefined, ownerId: 'live-owner', uploadedByUser: undefined,
+    }, 'Preview unavailable');
+
+    expect(liveDocument.owner).toEqual({ userId: 'live-owner', fullName: 'Unknown owner' });
+  });
+
   it('shows the VP approval stage and preserves correction status', () => {
     const document = { ...mockLibraryDocuments[0], status: 'pending_approval' as const, approvalStage: 'vp_approval' as const };
     expect(resolveLibraryStatus(document)).toBe('vp_approval');
