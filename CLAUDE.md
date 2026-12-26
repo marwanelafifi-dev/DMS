@@ -1,5 +1,12 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-26 — Direct release and Doc ID cleanup
+
+- **Evidence**, **Template**, and **External** documents release directly on upload in all folders. The classification applies to the normal upload and revision flows. They are exempt from DMS Doc ID assignment, including OCR extraction, manual entry, and ID generation. The master list reports exempt files separately from missing required Doc IDs.
+- Migration [150](infra/db/init/150_evidence_document_category.sql) makes **Evidence** available in the Document Category dropdown. On Ubuntu, apply migration 150 and rebuild `api` and `web` before using the cleanup script.
+- The [cleanup script](scripts/clear-exempt-document-ids.sql) previews existing Doc IDs on exempt files by default. Apply mode requires an active DMS user UUID and writes each previous ID to the audit trail in the same transaction as the update. Recycle Bin items, documents without a current file, and documents with an active release approval are reported as skipped. See the [Ubuntu deployment runbook](docs/UBUNTU_DEPLOYMENT.md#clear-existing-doc-ids-for-exempt-documents) for commands.
+- Commit `ebee990` contains the release rules and cleanup. Verification passed for 69 API tests, 7 targeted frontend tests, and TypeScript checks. Cleanup selection and update guards passed with SQLite fixtures. A PostgreSQL cleanup run remains unverified.
+
 ## 2026-12-26 — Document metadata in the auditor master list
 
 - The Full Access Excel master list also includes **Owner**, **Department**, **Created Date (UTC)**, **File Size (Bytes)**, **Tags**, and **Description**. The file size comes from the current version and is stored as a number for Excel sorting and filtering.
