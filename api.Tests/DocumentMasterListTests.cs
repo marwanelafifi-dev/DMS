@@ -22,6 +22,9 @@ public class DocumentMasterListTests
         Assert.Contains("approved_at", sql);
         Assert.Contains("version_label", sql);
         Assert.Contains("document_origin", sql);
+        Assert.Contains("owner_id", sql);
+        Assert.Contains("file_size_bytes", sql);
+        Assert.Contains("description", sql);
     }
 
     [Fact]
@@ -32,6 +35,7 @@ public class DocumentMasterListTests
         var documentId = Guid.NewGuid();
         var releasedAt = new DateTime(2026, 12, 23, 9, 0, 0, DateTimeKind.Utc);
         var modifiedAt = releasedAt.AddDays(1);
+        var createdAt = releasedAt.AddDays(-2);
         var paths = new Dictionary<Guid, string>
         {
             [rootId] = "Corporate / QMS",
@@ -40,11 +44,13 @@ public class DocumentMasterListTests
         DocumentMasterListController.Entry[] entries =
         [
             new(childId, Guid.NewGuid(), null, "Legacy document", null, "released", null, null, null,
-                null, modifiedAt, null, null, "Internal"),
+                null, modifiedAt, null, null, "Internal", null, null, createdAt, null, null, null),
             new(rootId, documentId, "000123", "QMS procedure", "Procedure", "pending_approval",
-                "=QMS Procedure.DOCX", "final_release", "pending", "001.02", modifiedAt, releasedAt, "Previous reviewer", "Internal"),
+                "=QMS Procedure.DOCX", "final_release", "pending", "001.02", modifiedAt, releasedAt, "Previous reviewer",
+                "Internal", "Procedure Owner", "Quality", createdAt, 1024, [], new string('a', 32_765) + "😀ending"),
             new(childId, Guid.NewGuid(), "000124", "Released procedure", "Procedure", "released",
-                "Released Procedure.pdf", null, null, "Rev B", modifiedAt, releasedAt, "QA Reviewer", "External")
+                "Released Procedure.pdf", null, null, "Rev B", modifiedAt, releasedAt, "QA Reviewer",
+                "External", "Document Owner", "IT", createdAt, 595_784, ["ISO 27001", "Quality"], "=Managed procedure\nSecond line")
         ];
 
         var bytes = DocumentMasterListController.CreateWorkbook(entries, paths, paths[rootId], DateTime.UtcNow, 1);
@@ -74,7 +80,18 @@ public class DocumentMasterListTests
         Assert.Equal("QA Reviewer", documents.Cell("K4").GetString());
         Assert.Equal("Internal", documents.Cell("L3").GetString());
         Assert.Equal("External", documents.Cell("L4").GetString());
+        Assert.True(documents.Cell("M3").IsEmpty());
+        Assert.True(documents.Cell("P3").IsEmpty());
+        Assert.Equal("Document Owner", documents.Cell("M4").GetString());
+        Assert.Equal("IT", documents.Cell("N4").GetString());
+        Assert.Equal(createdAt, documents.Cell("O4").GetDateTime());
+        Assert.Equal(595_784, documents.Cell("P4").GetValue<int>());
+        Assert.Equal("ISO 27001; Quality", documents.Cell("Q4").GetString());
+        Assert.Equal("=Managed procedure\nSecond line", documents.Cell("R4").GetString());
+        Assert.False(documents.Cell("R4").HasFormula);
+        Assert.Equal(new string('a', 32_765) + "…", documents.Cell("R2").GetString());
         Assert.Equal(1, workbook.Worksheet("Export Details").Cell("B5").GetValue<int>());
+        Assert.Equal("Long metadata", workbook.Worksheet("Export Details").Cell("A7").GetString());
     }
 
     [Fact]
@@ -91,6 +108,12 @@ public class DocumentMasterListTests
         Assert.Equal("Released Date (UTC)", workbook.Worksheet("Documents").Cell("J1").GetString());
         Assert.Equal("Released By", workbook.Worksheet("Documents").Cell("K1").GetString());
         Assert.Equal("Document Origin", workbook.Worksheet("Documents").Cell("L1").GetString());
+        Assert.Equal("Owner", workbook.Worksheet("Documents").Cell("M1").GetString());
+        Assert.Equal("Department", workbook.Worksheet("Documents").Cell("N1").GetString());
+        Assert.Equal("Created Date (UTC)", workbook.Worksheet("Documents").Cell("O1").GetString());
+        Assert.Equal("File Size (Bytes)", workbook.Worksheet("Documents").Cell("P1").GetString());
+        Assert.Equal("Tags", workbook.Worksheet("Documents").Cell("Q1").GetString());
+        Assert.Equal("Description", workbook.Worksheet("Documents").Cell("R1").GetString());
         Assert.Equal(0, workbook.Worksheet("Export Details").Cell("B4").GetValue<int>());
     }
 }

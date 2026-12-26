@@ -1,5 +1,11 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-26 — Document metadata in the auditor master list
+
+- The Full Access Excel master list also includes **Owner**, **Department**, **Created Date (UTC)**, **File Size (Bytes)**, **Tags**, and **Description**. The file size comes from the current version and is stored as a number for Excel sorting and filtering.
+- Tags or descriptions that exceed Excel's cell limit are shortened with an ellipsis. **Export Details** flags the affected export.
+- Rebuild only `api` on Ubuntu. No database migration is required. All 62 API tests passed locally, including workbook checks for the new fields.
+
 ## 2026-12-26 — Document origin required marker and preview ownership
 
 - **Edit Document** marks **Document Origin** as required. **Internal** remains the default, and the dropdown offers **Internal** and **External**.

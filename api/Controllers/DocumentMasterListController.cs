@@ -74,7 +74,8 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
 
     internal sealed record Entry(Guid FolderId, Guid DocumentId, string? OriginalDocumentId, string Title,
         string? Category, string Status, string? FileName, string? ApprovalStage, string? ApprovalStatus,
-        string? Version, DateTime LastModifiedAt, DateTime? ReleasedAt, string? ReleasedBy, string DocumentOrigin);
+        string? Version, DateTime LastModifiedAt, DateTime? ReleasedAt, string? ReleasedBy, string DocumentOrigin,
+        string? OwnerName, string? Department, DateTime CreatedAt, long? FileSizeBytes, string[]? Tags, string? Description);
 
     internal static IQueryable<Entry> QueryDocuments(DmsContext context, Guid[] folderIds) =>
             from document in context.Documents.AsNoTracking()
@@ -82,6 +83,9 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
             join version in context.DocumentVersions.AsNoTracking()
                 on document.CurrentVersionId equals (Guid?)version.VersionId into versions
             from version in versions.DefaultIfEmpty()
+            join owner in context.Users.AsNoTracking()
+                on document.OwnerId equals owner.UserId into owners
+            from owner in owners.DefaultIfEmpty()
             join releaser in context.Users.AsNoTracking()
                 on version.ApprovedById equals (Guid?)releaser.UserId into releasers
             from releaser in releasers.DefaultIfEmpty()
@@ -96,11 +100,26 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
                 approval == null ? null : approval.CurrentStage, approval == null ? null : approval.Status,
                 version == null ? null : string.IsNullOrWhiteSpace(version.VersionLabel) ? version.VersionNumber : version.VersionLabel,
                 document.UpdatedAt, version == null ? null : version.ApprovedAt, releaser == null ? null : releaser.FullName,
-                document.DocumentOrigin);
+                document.DocumentOrigin, owner == null ? null : owner.FullName, document.Department, document.CreatedAt,
+                version == null ? null : version.FileSizeBytes, document.Tags, document.Description);
 
     internal static byte[] CreateWorkbook(IReadOnlyList<Entry> documents, IReadOnlyDictionary<Guid, string> paths,
         string rootPath, DateTime exportedAt, int missingDocIds)
     {
+        const string dateFormat = "yyyy-mm-dd hh:mm:ss";
+        var truncatedMetadata = false;
+        string? FitCell(string? value)
+        {
+            const int excelTextLimit = 32_767;
+            if (value == null || value.Length <= excelTextLimit)
+                return value;
+
+            truncatedMetadata = true;
+            var end = excelTextLimit - 1;
+            if (char.IsHighSurrogate(value[end - 1])) end--;
+            return value[..end] + "…";
+        }
+
         var rows = documents
             .Select(document => new
             {
@@ -125,14 +144,21 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
                 row.Document.LastModifiedAt,
                 row.Status == "Released" ? row.Document.ReleasedAt : null,
                 row.Status == "Released" ? row.Document.ReleasedBy : null,
-                row.Document.DocumentOrigin
+                row.Document.DocumentOrigin,
+                row.Document.OwnerName,
+                row.Document.Department,
+                row.Document.CreatedAt,
+                row.Document.FileSizeBytes,
+                FitCell(string.Join("; ", row.Document.Tags ?? [])),
+                FitCell(row.Document.Description)
             });
 
         using var workbook = new XLWorkbook();
         var sheet = workbook.Worksheets.Add("Documents");
         string[] headers = ["Doc ID", "System ID", "Document Name", "File Type", "Category", "Status", "Folder Path",
-            "Version", "Last Modified (UTC)", "Released Date (UTC)", "Released By", "Document Origin"];
-        int[] widths = [25, 40, 55, 14, 24, 22, 65, 16, 23, 23, 30, 19];
+            "Version", "Last Modified (UTC)", "Released Date (UTC)", "Released By", "Document Origin",
+            "Owner", "Department", "Created Date (UTC)", "File Size (Bytes)", "Tags", "Description"];
+        int[] widths = [25, 40, 55, 14, 24, 22, 65, 16, 23, 23, 30, 19, 30, 25, 23, 19, 35, 55];
         for (var column = 0; column < headers.Length; column++)
         {
             sheet.Cell(1, column + 1).Value = headers[column];
@@ -140,7 +166,10 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
         }
         if (documents.Count > 0)
             sheet.Cell(2, 1).InsertData(rows);
-        sheet.Columns(9, 10).Style.NumberFormat.Format = "yyyy-mm-dd hh:mm:ss";
+        sheet.Columns(9, 10).Style.NumberFormat.Format = dateFormat;
+        sheet.Column(15).Style.NumberFormat.Format = dateFormat;
+        sheet.Column(16).Style.NumberFormat.Format = "#,##0";
+        sheet.Columns(17, 18).Style.Alignment.WrapText = true;
         sheet.Row(1).Style.Font.Bold = true;
         sheet.SheetView.FreezeRows(1);
         sheet.Range(1, 1, documents.Count + 1, headers.Length).SetAutoFilter();
@@ -158,6 +187,11 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
         summary.Cell("B5").Value = missingDocIds;
         summary.Cell("A6").Value = "Release details";
         summary.Cell("B6").Value = "Shows recorded release details for the current version of released documents. Missing details are blank.";
+        if (truncatedMetadata)
+        {
+            summary.Cell("A7").Value = "Long metadata";
+            summary.Cell("B7").Value = "Tags or descriptions exceeding Excel's cell limit were shortened with an ellipsis.";
+        }
         summary.Column(1).Style.Font.Bold = true;
         summary.Column(1).Width = 30;
         summary.Column(2).Width = 80;
