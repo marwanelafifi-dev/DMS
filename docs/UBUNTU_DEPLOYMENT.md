@@ -2,6 +2,29 @@
 
 The production-style deployment runs the same Compose project on an x86_64 Ubuntu host. Transfer a logical PostgreSQL dump, the MinIO and OCR named-volume archives, the exact application images, the source release, and the uncommitted `.env` secret file. Do not copy running container filesystems as the source of record.
 
+## Clear existing Doc IDs for exempt documents
+
+Apply migration 150 and deploy the API and web release that exempts **Evidence**, **Template**, and **External** files from new Doc IDs before running the cleanup. From the DMS checkout, preview the selection first.
+
+```bash
+docker compose exec -T postgres sh -c \
+  'exec psql -P pager=off -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/clear-exempt-document-ids.sql
+```
+
+Review the **Ready** rows. Files in the Recycle Bin, documents without a current uploaded file, and documents with an active release approval appear as skipped. Run the preview again after completing any skipped release approvals.
+
+To apply, enter your active DMS user UUID as the audit actor.
+
+```bash
+read -r -p 'Your DMS user UUID: ' actor_id
+docker compose exec -T postgres sh -c \
+  'exec psql -P pager=off -v ON_ERROR_STOP=1 -v apply=true -v actor_id="$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  sh "$actor_id" < scripts/clear-exempt-document-ids.sql
+```
+
+The script clears the Doc ID field and writes each previous value to the audit trail in the same transaction. Document UUIDs, versions, file contents, and links remain available. Rerun the preview to confirm the remaining rows and export a fresh master list.
+
 ## VP approval and release controls
 
 The VP workflow and release-control update requires migrations 142, 143 and 144

@@ -4,6 +4,7 @@ import { X, AlertCircle, FileText } from 'lucide-react';
 import { apiClient } from '../../utils/api';
 import { ModalOverlay } from '../ui/ModalOverlay';
 import { doclingApi } from '../../services/doclingApi';
+import { releasesWithoutApproval } from '../../utils/directDocumentRelease';
 
 const inputClass = 'w-full rounded border border-gray-300 px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-800 dark:text-white';
 
@@ -26,7 +27,7 @@ interface UploadNewVersionModalProps {
 // the document's metadata. This collects both before the upload happens.
 export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, workflowMode = 'choose' }: UploadNewVersionModalProps) {
   const [isLoading, setIsLoading] = useState(true);
-  const [savingAction, setSavingAction] = useState<'draft' | 'submit' | 'evidence' | null>(null);
+  const [savingAction, setSavingAction] = useState<'draft' | 'submit' | 'release' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [description, setDescription] = useState('');
@@ -37,6 +38,8 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
   const [fileNameBase, setFileNameBase] = useState(() => splitFileName(file.name).base);
   const [currentVersionDisplay, setCurrentVersionDisplay] = useState<string | null>(null);
   const [category, setCategory] = useState('');
+  const [savedCategory, setSavedCategory] = useState('');
+  const [documentOrigin, setDocumentOrigin] = useState('Internal');
   const [isEvidence, setIsEvidence] = useState(false);
   const [evidenceCycles, setEvidenceCycles] = useState<any[]>([]);
   const [auditCycleId, setAuditCycleId] = useState('');
@@ -74,6 +77,8 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         const doc = docRes.data;
         setDescription(doc.description || '');
         setCategory(doc.category || '');
+        setSavedCategory(doc.category || '');
+        setDocumentOrigin(doc.documentOrigin || 'Internal');
         const isEvidenceDocument = doc.isOperationalEvidence ?? (String(doc.category || '').toLowerCase() === 'evidence');
         setIsEvidence(isEvidenceDocument);
         if (isEvidenceDocument) {
@@ -100,7 +105,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         if (currentVersion) {
           setCurrentVersionDisplay(currentVersion.versionLabel ? `v${currentVersion.versionNumber} — ${currentVersion.versionLabel}` : `v${currentVersion.versionNumber}`);
         }
-        setCategoryOptions((categoryRes.data || []).map((i: { label: string }) => i.label));
+        setCategoryOptions([...new Set<string>([...(categoryRes.data || []).map((i: { label: string }) => i.label), ...(doc.category ? [doc.category] : [])])]);
         setDepartmentOptions((departmentRes.data || []).map((i: { label: string }) => i.label));
         const fetchedTagOptions: string[] = (tagRes.data || []).map((i: { label: string }) => i.label);
         setTagOptions(fetchedTagOptions);
@@ -137,7 +142,10 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
     && (isEvidence ? auditCycleId : (versionLabel.trim() && description.trim() && category && department && ownerId)),
   );
 
-  const handleUpload = async (action: 'draft' | 'submit' | 'evidence') => {
+  const exemptFromDocId = releasesWithoutApproval(category, documentOrigin);
+  const releaseDirectly = exemptFromDocId && !hasActiveWorkflow && workflowMode !== 'correction';
+
+  const handleUpload = async (action: 'draft' | 'submit' | 'release') => {
     if (!isFormValid) {
       setError('Please fill in every field before uploading.');
       return;
@@ -150,7 +158,10 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
       if (!versionId) {
         const finalFileName = `${fileNameBase.trim()}${fileExtension}`;
         const fileToUpload = finalFileName === file.name ? file : new File([file], finalFileName, { type: file.type });
-        const uploadRes = await apiClient.uploadDocument(documentId, fileToUpload, isEvidence ? undefined : versionLabel, isEvidence ? undefined : ownerId, isEvidence ? auditCycleId : undefined);
+        const uploadRes = await apiClient.uploadDocument(
+          documentId, fileToUpload, isEvidence ? undefined : versionLabel, isEvidence ? undefined : ownerId,
+          isEvidence ? auditCycleId : undefined, ...(!isEvidence && category !== savedCategory ? [category] : []),
+        );
         if (!uploadRes.success) throw new Error(uploadRes.error);
         versionId = uploadRes.data?.versionId;
         if (!versionId) throw new Error('The server did not return the new version ID');
@@ -161,7 +172,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         // documents. A parser outage is non-fatal, but once parsing succeeds
         // an API rejection is shown clearly instead of silently leaving the
         // user looking at the old ID with no explanation.
-        if (!isEvidence) {
+        if (!exemptFromDocId) {
           let parsedContent: string | null = null;
           try {
             activeStep = 'Reading the Document ID from the updated file';
@@ -194,7 +205,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         setMetadataSaved(true);
       }
 
-      if (action === 'submit') {
+      if (action === 'submit' && !releaseDirectly) {
         activeStep = 'Submitting the document for QA approval';
         const submitRes = await apiClient.submitDocumentsForApproval(
           [documentId],
@@ -218,14 +229,14 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         onUploaded();
       }
       setError(versionPersistedRef.current
-        ? `The new ${isEvidence ? 'evidence version was saved' : 'version was saved as Draft'}, but the next action failed. ${stepMessage}`
+        ? `The new version was uploaded, but the next action failed. ${stepMessage}`
         : stepMessage);
     } finally {
       setSavingAction(null);
     }
   };
 
-  const showWorkflowChoices = !isEvidence && workflowMode === 'choose' && !hasActiveWorkflow;
+  const showWorkflowChoices = !isEvidence && !releaseDirectly && workflowMode === 'choose' && !hasActiveWorkflow;
   const formLocked = Boolean(uploadedVersionId);
 
   return (
@@ -375,7 +386,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
                 </Field>
               )}
               {!isEvidence && <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-900/20 dark:text-blue-200">
-                {showWorkflowChoices
+                {releaseDirectly ? 'This version is released directly and is exempt from a DMS Document ID.' : showWorkflowChoices
                   ? 'This upload creates a new controlled revision. Save it as Draft, or submit the new revision to QA for approval.'
                   : 'This upload updates the revision already in the active correction/review workflow.'}
               </div>}
@@ -386,8 +397,12 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         <div className="flex flex-col-reverse gap-3 border-t border-gray-200 px-6 py-4 dark:border-slate-700 sm:flex-row">
           <Button onClick={onClose} disabled={savingAction !== null} variant="secondary" className="flex-1">Cancel</Button>
           {isEvidence ? (
-            <Button onClick={() => handleUpload('evidence')} disabled={isLoading || savingAction !== null || !isFormValid} title={!isFormValid ? 'Select an audit cycle before saving this evidence update' : undefined} className="flex-1">
+            <Button onClick={() => handleUpload('release')} disabled={isLoading || savingAction !== null || !isFormValid} title={!isFormValid ? 'Select an audit cycle before saving this evidence update' : undefined} className="flex-1">
               {savingAction ? 'Saving...' : 'Save Evidence Update'}
+            </Button>
+          ) : releaseDirectly ? (
+            <Button onClick={() => handleUpload('release')} disabled={isLoading || savingAction !== null || !isFormValid} className="flex-1">
+              {savingAction ? 'Uploading...' : 'Upload and Release'}
             </Button>
           ) : showWorkflowChoices ? (
             <>

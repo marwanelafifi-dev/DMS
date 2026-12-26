@@ -28,7 +28,7 @@ describe('UploadNewVersionModal workflow choice', () => {
     vi.spyOn(apiClient, 'getDropdownList').mockImplementation(async (type) => ({
       success: true,
       data: type === 'category'
-        ? [{ label: 'Process' }]
+        ? [{ label: 'Process' }, { label: 'Template' }]
         : type === 'department'
           ? [{ label: 'Customer Support' }]
           : [{ label: 'ISO 9001' }],
@@ -110,5 +110,19 @@ describe('UploadNewVersionModal workflow choice', () => {
       'Review the updated support process.',
     ));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('sends a newly selected Template category with the file and skips approval and ID detection', async () => {
+    const user = userEvent.setup();
+    const { file, onClose } = renderModal();
+    await user.type(await screen.findByPlaceholderText('e.g. v2.0, Rev B'), 'Rev B');
+    const category = screen.getByRole('option', { name: 'Template' }).parentElement!;
+    await user.selectOptions(category, 'Template');
+    await user.click(screen.getByRole('button', { name: 'Upload and Release' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(apiClient.uploadDocument).toHaveBeenCalledWith(documentId, file, 'Rev B', ownerId, undefined, 'Template');
+    expect(apiClient.extractDocId).not.toHaveBeenCalled();
+    expect(apiClient.submitDocumentsForApproval).not.toHaveBeenCalled();
   });
 });

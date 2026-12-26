@@ -319,6 +319,39 @@ describe('Document Library', () => {
     expect(await screen.findByText('Description is required.')).toBeInTheDocument();
     expect(createDocument).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['Evidence', 'Internal'],
+    ['Template', 'Internal'],
+    ['Process', 'External'],
+  ])('releases %s (%s) directly in a regular folder without assigning a Doc ID', async (category, origin) => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.getDropdownLists).mockResolvedValue({
+      success: true,
+      data: { department: [{ label: 'Operations' }], category: ['Process', 'Evidence', 'Template'].map(label => ({ label })), tag: [] },
+    });
+    const create = vi.spyOn(apiClient, 'createDocument').mockResolvedValue({ success: true, data: { documentId: 'released-upload', status: 'draft' } });
+    const upload = vi.spyOn(apiClient, 'uploadDocument').mockResolvedValue({ success: true, data: { versionId: 'released-version', status: 'released' } });
+    const submit = vi.spyOn(apiClient, 'submitDocumentsForApproval').mockResolvedValue({ success: true });
+    renderDocumentLibrary();
+    await user.upload(await screen.findByLabelText('Select documents to upload'), new File(['DOC.NO: SWS-26090001'], 'Direct Release.txt', { type: 'text/plain' }));
+    await fillUploadMetadata(user, 'File for direct release');
+    await user.selectOptions(screen.getByLabelText(/Document Category/), category);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Document Origin' }), origin);
+    await user.click(screen.getByRole('button', { name: 'Upload and Release' }));
+
+    const table = await screen.findByRole('table', { name: 'Documents' });
+    const row = (await within(table).findByText('Direct Release.txt')).closest('tr');
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText('Released')).toBeInTheDocument();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ category, documentOrigin: origin }));
+    expect(upload).toHaveBeenCalled();
+    expect(apiClient.extractDocId).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    create.mockRestore();
+    upload.mockRestore();
+    submit.mockRestore();
+  });
   it('shows the requested searchable metadata columns without Size', async () => {
     renderDocumentLibrary();
     await screen.findByText('Production Shift Handover.txt');
@@ -522,7 +555,7 @@ describe('Document Library', () => {
     expect(doclingApi.convertDocument).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole('button', { name: 'Preview Incoming Audit.pdf' }));
-    expect(screen.getByRole('heading', { name: 'Incoming Audit.pdf' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Incoming Audit.pdf' })).toBeInTheDocument();
   });
 
   it('shows an uploaded image itself instead of Docling placeholder Markdown', async () => {

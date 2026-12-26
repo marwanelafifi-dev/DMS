@@ -19,7 +19,8 @@ import {
   type LibraryPreview,
   type MockLibraryDocument,
 } from '../../fixtures/documentLibrary';
-import type { Document, Folder, User } from '../../types';
+import type { Document, DocumentOrigin, Folder, User } from '../../types';
+import { releasesWithoutApproval } from '../../utils/directDocumentRelease';
 import {
   copyLibraryItems,
   deleteLibraryItems,
@@ -333,6 +334,7 @@ export function Documents() {
   const [uploadCustomTags, setUploadCustomTags] = useState('');
   const [uploadVersionLabel, setUploadVersionLabel] = useState('');
   const [uploadCategory, setUploadCategory] = useState('');
+  const [uploadOrigin, setUploadOrigin] = useState<DocumentOrigin>('Internal');
   const [uploadCustomCategory, setUploadCustomCategory] = useState('');
   const [uploadOwnerId, setUploadOwnerId] = useState(DEV_USER_ID);
   const [uploadDepartment, setUploadDepartment] = useState('');
@@ -1809,6 +1811,7 @@ export function Documents() {
   const uploadTagOptions = [...dropdownOptions.tag.map((label) => ({ value: label, label })), { value: 'OTHER', label: 'Other' }];
   const uploadIsOtherCategory = uploadCategory === 'OTHER';
   const effectiveUploadCategory = isEvidenceUploadFolder ? 'Evidence' : uploadIsOtherCategory ? uploadCustomCategory.trim() : uploadCategory;
+  const releaseUploadDirectly = releasesWithoutApproval(effectiveUploadCategory, uploadOrigin);
   const uploadIsOtherDepartment = uploadDepartment === 'Other';
   const effectiveUploadDepartment = uploadIsOtherDepartment ? uploadCustomDepartment.trim() : uploadDepartment;
   const uploadIsOtherTag = uploadTags.includes('OTHER');
@@ -1839,7 +1842,7 @@ export function Documents() {
   const fieldError = (field: keyof typeof uploadMissingFields) =>
     uploadValidationAttempted && uploadMissingFields[field] ? 'border-red-500 focus-visible:border-red-500 focus-visible:ring-red-500/20' : '';
 
-  const handleUploadDocument = async (action: 'draft' | 'submit' | 'evidence') => {
+  const handleUploadDocument = async (action: 'draft' | 'submit' | 'release') => {
     if (!selectedFolder) {
       showError('Create or restore a folder before uploading documents');
       return;
@@ -1894,6 +1897,7 @@ export function Documents() {
             tags: uploadTagList,
             department: effectiveUploadDepartment,
             category: effectiveUploadCategory,
+            documentOrigin: uploadOrigin,
             auditCycleId: isEvidenceUploadFolder ? uploadAuditCycleId : undefined,
           });
           const createdDocument = docRes.data;
@@ -1931,7 +1935,7 @@ export function Documents() {
           // No one sets a Document ID at upload time — the system scans the file's own
           // parsed text for a "Doc ID"/"Doc No" label. Awaited (not fire-and-forget) so
           // the ID is already on the document by the time QA opens First Review.
-          if (parsedContent) {
+          if (parsedContent && !releaseUploadDirectly) {
             await apiClient.extractDocId(createdDocument.documentId, parsedContent).catch(() => {});
           }
 
@@ -1949,9 +1953,10 @@ export function Documents() {
             fileSize: uploadFile.size,
             contentType: uploadFile.type || 'application/octet-stream',
             versionLabel: isEvidenceUploadFolder ? null : uploadVersionLabel.trim() || null,
-            status: createdDocument.status ?? 'draft',
+            status: uploadRes.data?.status ?? (releaseUploadDirectly ? 'released' : 'draft'),
             department: effectiveUploadDepartment,
             category: effectiveUploadCategory,
+            documentOrigin: uploadOrigin,
             description: uploadDescription.trim(),
             tags: uploadTagList,
             owner: allUsers.find((u) => u.userId === uploadOwnerId) ?? currentUser ?? undefined,
@@ -2002,7 +2007,7 @@ export function Documents() {
           documentObjectUrlsRef.current.set(uploadedDocument.documentId, uploadPreviewUrls);
           touchPreviewCache(uploadedDocument.documentId);
           uploaded.push(uploadedDocument);
-          if (!isEvidenceUploadFolder) submittedForApproval.push({
+          if (!releaseUploadDirectly) submittedForApproval.push({
             documentId: createdDocument.documentId,
             filename: uploadFile.name,
             filesize: uploadFile.size,
@@ -2041,8 +2046,8 @@ export function Documents() {
       } else if (parseErrors.length > 0) {
         showError(`${uploaded.length} uploaded; ${parseErrors.length} could not be parsed locally`);
       } else {
-        showSuccess(isEvidenceUploadFolder
-          ? `${uploaded.length} evidence file${uploaded.length === 1 ? '' : 's'} saved directly.`
+        showSuccess(releaseUploadDirectly
+          ? `${uploaded.length} ${uploaded.length === 1 ? 'document' : 'documents'} released`
           : `${uploaded.length} ${uploaded.length === 1 ? 'document' : 'documents'} saved as draft`);
       }
 
@@ -2053,6 +2058,7 @@ export function Documents() {
         setUploadCustomTags('');
         setUploadVersionLabel('');
         setUploadCategory('');
+        setUploadOrigin('Internal');
         setUploadCustomCategory('');
         setUploadDepartment('');
         setUploadCustomDepartment('');
@@ -2085,6 +2091,7 @@ export function Documents() {
     setUploadCustomTags('');
     setUploadVersionLabel('');
     setUploadCategory('');
+    setUploadOrigin('Internal');
     setUploadCustomCategory('');
     setUploadDepartment('');
     setUploadCustomDepartment('');
@@ -2107,6 +2114,7 @@ export function Documents() {
     setUploadCustomTags('');
     setUploadVersionLabel('');
     setUploadCategory('');
+    setUploadOrigin('Internal');
     setUploadCustomCategory('');
     setUploadDepartment('');
     setUploadCustomDepartment('');
@@ -2780,7 +2788,7 @@ export function Documents() {
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-2">
-                  {isEvidenceUploadFolder ? <><label className="block text-sm font-medium text-[#34425b] dark:text-slate-200">Document Category</label><div className="field-control flex h-10 items-center bg-[#f8fbff] px-3 text-sm font-medium text-[#1763a5] dark:bg-slate-900 dark:text-blue-300">Evidence</div><p className="text-xs text-[#718198]">Evidence and a DMS Document ID are set automatically.</p></> : <><label htmlFor="upload-category" className="block text-sm font-medium text-[#34425b] dark:text-slate-200">
+                  {isEvidenceUploadFolder ? <><label className="block text-sm font-medium text-[#34425b] dark:text-slate-200">Document Category</label><div className="field-control flex h-10 items-center bg-[#f8fbff] px-3 text-sm font-medium text-[#1763a5] dark:bg-slate-900 dark:text-blue-300">Evidence</div></> : <><label htmlFor="upload-category" className="block text-sm font-medium text-[#34425b] dark:text-slate-200">
                     Document Category <span className="text-red-500">*</span>
                   </label>
                   <select
@@ -2869,7 +2877,18 @@ export function Documents() {
                   auto-detects it from the file's own content on upload (see extractDocId
                   below), and QA/Admin resolve or review it afterward at First Review. */}
 
-              {!isEvidenceUploadFolder && <div className="space-y-2">
+              <div className="space-y-2">
+                <label htmlFor="upload-origin" className="block text-sm font-medium text-[#34425b] dark:text-slate-200">
+                  Document Origin <span className="text-red-500" aria-hidden="true">*</span>
+                </label>
+                <select id="upload-origin" required value={uploadOrigin} disabled={isUploading}
+                  onChange={(event) => setUploadOrigin(event.target.value === 'External' ? 'External' : 'Internal')}
+                  className="field-control h-10 w-full">
+                  <option value="Internal">Internal</option>
+                  <option value="External">External</option>
+                </select>
+              </div>
+              {!releaseUploadDirectly && <div className="space-y-2">
                 <label htmlFor="upload-approval-notes" className="block text-sm font-medium text-[#34425b] dark:text-slate-200">
                   Approval Notes (Optional)
                 </label>
@@ -2883,7 +2902,7 @@ export function Documents() {
                 />
               </div>}
 
-              <p className="text-xs text-[#718198]">{selectedFolder ? isEvidenceUploadFolder ? `Saving evidence to ${selectedFolder.name}. Evidence is stored directly without an approval workflow.` : `Uploading to ${selectedFolder.name}. New documents remain view-only while entering review.` : 'A folder is required before uploading documents.'}</p>
+              <p className="text-xs text-[#718198]">{selectedFolder ? releaseUploadDirectly ? `Uploading to ${selectedFolder.name}. These files are released directly and are exempt from DMS Document IDs.` : `Uploading to ${selectedFolder.name}. New documents remain view-only while entering review.` : 'A folder is required before uploading documents.'}</p>
               {isUploading && (
                 <div role="status" aria-label={activeUploadStage === 'parsing' ? 'Converting document with Docling' : 'Upload progress'} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-3 text-xs text-[#52627a]">
@@ -2898,7 +2917,7 @@ export function Documents() {
               )}
               <div className="flex gap-2">
                 <Button variant="secondary" onClick={closeUploadModal} disabled={isUploading} className="flex-1">Cancel</Button>
-                {isEvidenceUploadFolder ? <Button onClick={() => handleUploadDocument('evidence')} disabled={uploadFiles.length === 0 || isUploading} className="flex-1">{isUploading ? (activeUploadStage === 'parsing' ? 'Converting...' : 'Saving evidence...') : `Save evidence${uploadFiles.length === 1 ? '' : ` (${uploadFiles.length})`}`}</Button> : <>
+                {releaseUploadDirectly ? <Button onClick={() => handleUploadDocument('release')} disabled={uploadFiles.length === 0 || isUploading} className="flex-1">{isUploading ? (activeUploadStage === 'parsing' ? 'Converting...' : 'Uploading...') : 'Upload and Release'}</Button> : <>
                 <Button
                   variant="secondary"
                   onClick={() => handleUploadDocument('draft')}

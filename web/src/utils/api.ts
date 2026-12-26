@@ -716,12 +716,13 @@ class APIClient {
   }
 
   // Document Upload/Download
-  async uploadDocument(documentId: string, file: File, versionLabel?: string, ownerId?: string, auditCycleId?: string) {
+  async uploadDocument(documentId: string, file: File, versionLabel?: string, ownerId?: string, auditCycleId?: string, category?: string) {
     const formData = new FormData();
     formData.append('file', file);
     if (versionLabel?.trim()) formData.append('versionLabel', versionLabel.trim());
     if (ownerId?.trim()) formData.append('ownerId', ownerId.trim());
     if (auditCycleId?.trim()) formData.append('auditCycleId', auditCycleId.trim());
+    if (category?.trim()) formData.append('category', category.trim());
 
     const { data } = await this.client.post<ApiResponse>(
       `/documents/${documentId}/upload`,

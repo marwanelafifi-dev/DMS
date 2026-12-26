@@ -55,7 +55,8 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
         var documents = await QueryDocuments(context, paths.Keys.ToArray()).ToListAsync(cancellationToken);
         await snapshot.CommitAsync(cancellationToken);
 
-        var missingDocIds = documents.Count(document => string.IsNullOrWhiteSpace(document.OriginalDocumentId));
+        var missingDocIds = documents.Count(document => string.IsNullOrWhiteSpace(document.OriginalDocumentId)
+            && !DirectDocumentRelease.Applies(document.Category, document.DocumentOrigin));
         cancellationToken.ThrowIfCancellationRequested();
         var content = CreateWorkbook(documents, paths, rootPath, exportedAt, missingDocIds);
         await auditService.LogAsync(userId, AuditActions.DOCUMENT_METADATA_EXPORTED, new
@@ -183,7 +184,7 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
         summary.Cell("B3").Value = exportedAt.ToString("O");
         summary.Cell("A4").Value = "Documents";
         summary.Cell("B4").Value = documents.Count;
-        summary.Cell("A5").Value = "Documents without a Doc ID";
+        summary.Cell("A5").Value = "Missing required Doc IDs";
         summary.Cell("B5").Value = missingDocIds;
         summary.Cell("A6").Value = "Release details";
         summary.Cell("B6").Value = "Shows recorded release details for the current version of released documents. Missing details are blank.";
@@ -191,6 +192,14 @@ public class DocumentMasterListController(DmsContext context, AuditService audit
         {
             summary.Cell("A7").Value = "Long metadata";
             summary.Cell("B7").Value = "Tags or descriptions exceeding Excel's cell limit were shortened with an ellipsis.";
+        }
+        var exemptWithoutDocId = documents.Count(document => string.IsNullOrWhiteSpace(document.OriginalDocumentId)
+            && DirectDocumentRelease.Applies(document.Category, document.DocumentOrigin));
+        if (exemptWithoutDocId > 0)
+        {
+            var row = truncatedMetadata ? 8 : 7;
+            summary.Cell(row, 1).Value = "Exempt documents without a Doc ID";
+            summary.Cell(row, 2).Value = exemptWithoutDocId;
         }
         summary.Column(1).Style.Font.Bold = true;
         summary.Column(1).Width = 30;

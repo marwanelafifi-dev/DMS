@@ -822,6 +822,8 @@ public class DocumentsController(
                 return BadRequest(new { success = false, error = "Category is required" });
             if (string.IsNullOrWhiteSpace(req.Department))
                 return BadRequest(new { success = false, error = "Department is required" });
+            if (req.DocumentOrigin != null && req.DocumentOrigin is not ("Internal" or "External"))
+                return BadRequest(new { success = false, error = "Document origin must be Internal or External." });
 
             // Verify the folder exists. An upload directly into an Evidences
             // folder is automatically classified as Evidence below; the
@@ -835,6 +837,10 @@ public class DocumentsController(
             if (targetFolder == null)
                 return BadRequest(new { success = false, error = "Folder not found" });
             var isEvidenceFolder = string.Equals(targetFolder.Name, "Evidences", StringComparison.OrdinalIgnoreCase);
+            var category = isEvidenceFolder ? "Evidence" : req.Category.Trim();
+            var documentOrigin = req.DocumentOrigin ?? "Internal";
+            if (DirectDocumentRelease.Applies(category, documentOrigin) && !string.IsNullOrWhiteSpace(req.OriginalDocumentId))
+                return BadRequest(new { success = false, error = DirectDocumentRelease.DocumentIdError });
 
             // POST /api/documents has no document ID in the path yet (nothing to
             // exist to gate on), so RBACMiddleware never sees this request —
@@ -873,29 +879,18 @@ public class DocumentsController(
             if (isAdmin && !string.IsNullOrWhiteSpace(req.OriginalDocumentId) && await IsDocIdTakenAsync(req.OriginalDocumentId))
                 return BadRequest(new { success = false, error = $"Document ID \"{req.OriginalDocumentId.Trim()}\" is already used by another document" });
 
-            // Evidence is an operational record, not a controlled document.
-            // It receives an immutable DMS ID immediately and never enters the
-            // QA/Manager/Final Release approval workflow.
-            // The audit-cycle reporting year, not the upload date or the
-            // cycle's start date, defines the evidence identifier. This keeps
-            // December evidence for a 2027 cycle under SWS-E001-27-9001.
-            var selectedEvidenceCycle = isEvidenceFolder && req.AuditCycleId.HasValue
-                ? await context.AuditCycles.AsNoTracking().FirstOrDefaultAsync(cycle => cycle.AuditCycleId == req.AuditCycleId.Value && cycle.Status != "completed")
-                : null;
-            var generatedEvidenceDocumentId = selectedEvidenceCycle == null
-                ? (isEvidenceFolder ? await GenerateSystemDocumentIdAsync() : null)
-                : await GenerateEvidenceDocumentIdAsync(selectedEvidenceCycle.Standard, selectedEvidenceCycle.EvidenceIdYear);
             var document = new DmsDocument
             {
                 DocumentId = Guid.NewGuid(),
                 FolderId = req.FolderId,
                 Title = req.Title.Trim(),
-                Status = isEvidenceFolder ? "released" : "draft",
+                Status = "draft",
                 Description = string.IsNullOrWhiteSpace(req.Description) ? null : req.Description.Trim(),
                 Tags = (req.Tags?.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).Append(isEvidenceFolder ? "Evidence" : string.Empty).Where(t => !string.IsNullOrEmpty(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()) ?? Array.Empty<string>(),
                 Department = string.IsNullOrWhiteSpace(req.Department) ? null : req.Department.Trim(),
-                Category = isEvidenceFolder ? "Evidence" : string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
-                OriginalDocumentId = generatedEvidenceDocumentId ?? (isAdmin && !string.IsNullOrWhiteSpace(req.OriginalDocumentId) ? req.OriginalDocumentId.Trim() : null),
+                Category = category,
+                DocumentOrigin = documentOrigin,
+                OriginalDocumentId = isAdmin && !string.IsNullOrWhiteSpace(req.OriginalDocumentId) ? req.OriginalDocumentId.Trim() : null,
                 OwnerId = req.OwnerId,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
@@ -980,6 +975,9 @@ public class DocumentsController(
             var document = await context.Documents.FirstOrDefaultAsync(d => d.DocumentId == id);
             if (document == null)
                 return NotFound(new { success = false, error = "Document not found" });
+            if (DirectDocumentRelease.Applies(document.Category, document.DocumentOrigin))
+                return Ok(new { success = true, data = new { found = false, originalDocumentId = document.OriginalDocumentId,
+                    alreadySet = !string.IsNullOrWhiteSpace(document.OriginalDocumentId), replaced = false } });
 
             var extracted = DocIdExtractor.Extract(req.Text);
 
@@ -1092,6 +1090,8 @@ public class DocumentsController(
 
             var roleCheck = await RequireQaOrAdminAsync(document.FolderId);
             if (roleCheck != null) return roleCheck;
+            if (DirectDocumentRelease.Applies(document.Category, document.DocumentOrigin))
+                return BadRequest(new { success = false, error = DirectDocumentRelease.DocumentIdError });
 
             if (await IsDocIdTakenAsync(req.OriginalDocumentId, id))
                 return BadRequest(new { success = false, error = $"Document ID \"{req.OriginalDocumentId.Trim()}\" is already used by another document" });
@@ -1115,83 +1115,6 @@ public class DocumentsController(
         }
     }
 
-    private async Task<string> GenerateSystemDocumentIdAsync()
-    {
-        var now = DateTime.UtcNow;
-        var periodKey = now.ToString("yyMM", System.Globalization.CultureInfo.InvariantCulture);
-        var currentPeriodPattern = $"^SWS-{periodKey}[0-9]{{4}}$";
-        await using var transaction = await context.Database.BeginTransactionAsync();
-        await using var sequenceCommand = context.Database.GetDbConnection().CreateCommand();
-        sequenceCommand.Transaction = transaction.GetDbTransaction();
-        sequenceCommand.CommandText = """
-            INSERT INTO dms_document_id_sequences (period_key, last_value, updated_at)
-            VALUES (
-                @period_key,
-                COALESCE((
-                    SELECT MAX(RIGHT(original_document_id, 4)::INTEGER)
-                    FROM dms_documents
-                    WHERE original_document_id ~* @period_pattern
-                ), 0) + 1,
-                now()
-            )
-            ON CONFLICT (period_key) DO UPDATE
-            SET last_value = GREATEST(dms_document_id_sequences.last_value + 1, EXCLUDED.last_value), updated_at = now()
-            RETURNING last_value
-            """;
-        var periodParameter = sequenceCommand.CreateParameter(); periodParameter.ParameterName = "period_key"; periodParameter.Value = periodKey; sequenceCommand.Parameters.Add(periodParameter);
-        var patternParameter = sequenceCommand.CreateParameter(); patternParameter.ParameterName = "period_pattern"; patternParameter.Value = currentPeriodPattern; sequenceCommand.Parameters.Add(patternParameter);
-        var nextNumber = Convert.ToInt32(await sequenceCommand.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
-        if (nextNumber > 9999)
-        {
-            await transaction.RollbackAsync();
-            throw new InvalidOperationException($"The Document ID sequence for {periodKey} has reached its 9,999-document limit");
-        }
-        await transaction.CommitAsync();
-        return $"SWS-{periodKey}{nextNumber:D4}";
-    }
-
-    private async Task<string> GenerateEvidenceDocumentIdAsync(string standard, int evidenceIdYear)
-    {
-        var standardCode = standard switch
-        {
-            "ISO 9001:2015" => "9001",
-            "ISO 27001:2022" => "27001",
-            _ => throw new InvalidOperationException($"Unsupported evidence standard: {standard}")
-        };
-        var suffix = $"{evidenceIdYear % 100:D2}-{standardCode}";
-        var pattern = $"^SWS-E[0-9]{{3,}}-{suffix}$";
-        await using var transaction = await context.Database.BeginTransactionAsync();
-        await using var sequenceCommand = context.Database.GetDbConnection().CreateCommand();
-        sequenceCommand.Transaction = transaction.GetDbTransaction();
-        sequenceCommand.CommandText = """
-            INSERT INTO dms_evidence_id_sequences (standard, evidence_id_year, last_value, updated_at)
-            VALUES (
-                @standard,
-                @evidence_id_year,
-                COALESCE((
-                    SELECT MAX(SUBSTRING(LOWER(original_document_id) FROM '^sws-e([0-9]+)-')::INTEGER)
-                    FROM dms_documents
-                    WHERE original_document_id ~* @period_pattern
-                ), 0) + 1,
-                now()
-            )
-            ON CONFLICT (standard, evidence_id_year) DO UPDATE
-            SET last_value = GREATEST(dms_evidence_id_sequences.last_value + 1, EXCLUDED.last_value), updated_at = now()
-            RETURNING last_value
-            """;
-        var standardParameter = sequenceCommand.CreateParameter(); standardParameter.ParameterName = "standard"; standardParameter.Value = standard; sequenceCommand.Parameters.Add(standardParameter);
-        var yearParameter = sequenceCommand.CreateParameter(); yearParameter.ParameterName = "evidence_id_year"; yearParameter.Value = evidenceIdYear; sequenceCommand.Parameters.Add(yearParameter);
-        var patternParameter = sequenceCommand.CreateParameter(); patternParameter.ParameterName = "period_pattern"; patternParameter.Value = pattern; sequenceCommand.Parameters.Add(patternParameter);
-        var nextNumber = Convert.ToInt32(await sequenceCommand.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
-        if (nextNumber > 9999)
-        {
-            await transaction.RollbackAsync();
-            throw new InvalidOperationException($"The Evidence ID sequence for {standard} / {evidenceIdYear} has reached its 9,999-record limit");
-        }
-        await transaction.CommitAsync();
-        return $"SWS-E{nextNumber:D3}-{suffix}";
-    }
-
     /// <summary>
     /// System auto-generation of a Document ID at QA Triage.
     /// Format: SWS-YYMM####, with an atomic four-digit sequence that restarts
@@ -1208,6 +1131,8 @@ public class DocumentsController(
 
             var roleCheck = await RequireQaOrAdminAsync(document.FolderId);
             if (roleCheck != null) return roleCheck;
+            if (DirectDocumentRelease.Applies(document.Category, document.DocumentOrigin))
+                return BadRequest(new { success = false, error = DirectDocumentRelease.DocumentIdError });
 
             var now = DateTime.UtcNow;
             var periodKey = now.ToString("yyMM", System.Globalization.CultureInfo.InvariantCulture);
@@ -1325,7 +1250,8 @@ public class DocumentsController(
 
     // POST /api/documents/{id}/upload — upload a file
     [HttpPost("{id}/upload")]
-    public async Task<ActionResult<object>> UploadVersion(Guid id, IFormFile file, [FromForm] string? versionLabel = null, [FromForm] Guid? ownerId = null, [FromForm] Guid? auditCycleId = null)
+    public async Task<ActionResult<object>> UploadVersion(Guid id, IFormFile file, [FromForm] string? versionLabel = null,
+        [FromForm] Guid? ownerId = null, [FromForm] Guid? auditCycleId = null, [FromForm] string? category = null)
     {
         try
         {
@@ -1349,9 +1275,18 @@ public class DocumentsController(
             if (document == null)
                 return NotFound(new { success = false, error = "Document not found" });
             // Category is editable metadata. A category alone must not turn a
-            // controlled document into auto-released operational evidence.
-            var isEvidenceDocument = string.Equals(document.Category, "Evidence", StringComparison.OrdinalIgnoreCase)
-                && await context.Folders.AnyAsync(f => f.FolderId == document.FolderId && f.Name.ToLower() == "evidences");
+            // file outside an Evidences folder into a linked audit record.
+            var userId = GetCurrentUserId();
+            var previousCategory = document.Category;
+            var requestedCategory = string.IsNullOrWhiteSpace(category) ? previousCategory : category.Trim();
+            if (requestedCategory != previousCategory)
+            {
+                var pageAccessRole = await GetPageAccessRoleAsync(context, userId);
+                if (!await CanEditDocumentMetadataAsync(userId, document, pageAccessRole))
+                    return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have permission to edit this document's category" });
+            }
+            var isEvidenceFolder = await context.Folders.AnyAsync(f => f.FolderId == document.FolderId && f.Name.ToLower() == "evidences");
+            var isEvidenceDocument = isEvidenceFolder && string.Equals(requestedCategory, "Evidence", StringComparison.OrdinalIgnoreCase);
             if (!isEvidenceDocument && string.IsNullOrWhiteSpace(versionLabel))
                 return BadRequest(new { success = false, error = "Version label is required" });
             if (isEvidenceDocument && auditCycleId.HasValue && !await IsOpenMatchingEvidenceCycleAsync(document.FolderId, auditCycleId.Value))
@@ -1362,6 +1297,10 @@ public class DocumentsController(
                 .OrderByDescending(ad => ad.UpdatedAt).FirstOrDefaultAsync();
             if (activeApprovalDocument?.Status == "pending")
                 return Conflict(new { success = false, error = "This document is awaiting review. Request a correction before uploading a new version." });
+            var directRelease = DirectDocumentRelease.Applies(requestedCategory, document.DocumentOrigin);
+            if (activeApprovalDocument != null && directRelease != DirectDocumentRelease.Applies(previousCategory, document.DocumentOrigin))
+                return Conflict(new { success = false, error = "Complete the active workflow before changing this document's release requirements." });
+            var releaseOnUpload = activeApprovalDocument == null && directRelease;
 
             var previousOwnerId = document.OwnerId;
 
@@ -1378,7 +1317,6 @@ public class DocumentsController(
             // audited (FORCE_UNLOCK) and notifies the document owner — that
             // explicit, logged step is the whole point, not a formality this
             // endpoint could just skip on their behalf.
-            var userId = GetCurrentUserId();
             if (ownerId.HasValue && ownerId.Value != document.OwnerId)
             {
                 var ownerExists = await context.Users.AnyAsync(u => u.UserId == ownerId.Value && u.IsActive);
@@ -1431,6 +1369,7 @@ public class DocumentsController(
                 .MaxAsync() ?? 1;
 
             // Create a new version
+            var now = DateTime.UtcNow;
             var version = new DmsDocumentVersion
             {
                 VersionId = Guid.NewGuid(),
@@ -1443,9 +1382,10 @@ public class DocumentsController(
                 FileSizeBytes = file.Length,
                 MimeType = file.ContentType,
                 Sha256Hash = sha256Hash,
-                Status = isEvidenceDocument ? "released" : "draft",
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow
+                Status = releaseOnUpload ? "released" : "draft",
+                ApprovedAt = releaseOnUpload ? now : null,
+                CreatedAt = now,
+                UpdatedAt = now
             };
 
             // Upload the file to MinIO
@@ -1460,6 +1400,7 @@ public class DocumentsController(
             // Save to the database
             context.DocumentVersions.Add(version);
             document.CurrentVersionId = version.VersionId;
+            document.Category = requestedCategory;
             if (ownerId.HasValue)
                 document.OwnerId = ownerId.Value;
             document.UpdatedAt = DateTime.UtcNow;
@@ -1478,7 +1419,7 @@ public class DocumentsController(
             // Draft until it is explicitly submitted. Correction uploads tied
             // to an active approval keep that workflow's current stage.
             if (activeApprovalDocument == null)
-                document.Status = isEvidenceDocument ? "released" : "draft";
+                document.Status = version.Status;
 
             // Evidence records stay outside the controlled-document approval
             // workflow. The immutable version uploaded now is attached to the
@@ -1499,6 +1440,8 @@ public class DocumentsController(
                 version.MimeType,
                 PreviousOwnerId = previousOwnerId,
                 document.OwnerId,
+                CategoryChanges = AuditService.BuildChanges(("Category", previousCategory, document.Category)),
+                ReleasedAutomatically = releaseOnUpload,
                 version.CreatedAt
             });
 
@@ -1518,6 +1461,7 @@ public class DocumentsController(
                     version.Sha256Hash,
                     version.S3ObjectKey,
                     version.Status,
+                    document.Category,
                     version.CreatedAt
                 }
             });
@@ -1712,6 +1656,7 @@ public class DocumentsController(
                 ? $"Restored from v{targetVersion.VersionNumber}"
                 : $"{targetVersion.VersionLabel} (Restored from v{targetVersion.VersionNumber})";
 
+            var releaseOnRevert = activeApprovalDocumentForRevert == null && DirectDocumentRelease.Applies(document.Category, document.DocumentOrigin);
             var revertedVersion = new DmsDocumentVersion
             {
                 VersionId = Guid.NewGuid(),
@@ -1725,13 +1670,15 @@ public class DocumentsController(
                 MimeType = targetVersion.MimeType,
                 S3ObjectKey = targetVersion.S3ObjectKey,
                 Sha256Hash = targetVersion.Sha256Hash,
-                Status = "draft",
+                Status = releaseOnRevert ? "released" : "draft",
+                ApprovedAt = releaseOnRevert ? DateTime.UtcNow : null,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow,
             };
 
             context.DocumentVersions.Add(revertedVersion);
             document.CurrentVersionId = revertedVersion.VersionId;
+            if (releaseOnRevert) document.Status = "released";
             document.UpdatedAt = DateTime.UtcNow;
 
             // Same re-pointing as UploadVersion above — only the one live
@@ -1992,6 +1939,13 @@ public class DocumentsController(
         }
     }
 
+    private async Task<bool> CanEditDocumentMetadataAsync(Guid userId, DmsDocument document, DmsPageAccessRole? pageAccessRole)
+    {
+        var effectiveRole = await GetEffectiveRoleAsync(context, userId, document.FolderId);
+        var editBaseline = (effectiveRole is FolderRoles.Admin or FolderRoles.Manager) || pageAccessRole?.CanEditFiles == true;
+        return await accessOverrideService.ResolveAsync(userId, document.DocumentId, document.FolderId, AccessOverrideActions.FileEdit, editBaseline);
+    }
+
     // PUT /api/documents/{id} — update document data
     [HttpPut("{id}")]
     public async Task<ActionResult<object>> UpdateDocument(Guid id, [FromBody] UpdateDocumentRequest req)
@@ -2010,10 +1964,8 @@ public class DocumentsController(
             // — either an Admin grants it per user/group via an override, or the
             // caller's global page-access role carries the blanket CanEditFiles flag.
             var userId = GetCurrentUserId();
-            var effectiveRole = await GetEffectiveRoleAsync(context, userId, document.FolderId);
             var pageAccessRole = await GetPageAccessRoleAsync(context, userId);
-            var editBaseline = (effectiveRole is FolderRoles.Admin or FolderRoles.Manager) || pageAccessRole?.CanEditFiles == true;
-            if (!await accessOverrideService.ResolveAsync(userId, id, document.FolderId, AccessOverrideActions.FileEdit, editBaseline))
+            if (!await CanEditDocumentMetadataAsync(userId, document, pageAccessRole))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have permission to edit this document" });
 
             var isDocumentOwner = document.OwnerId == userId;
@@ -2033,6 +1985,7 @@ public class DocumentsController(
             var previousCategory = document.Category;
             var previousOrigin = document.DocumentOrigin;
             var previousOwnerId = document.OwnerId;
+            var wasDirectRelease = DirectDocumentRelease.Applies(previousCategory, previousOrigin);
             string? previousVersionLabel = null, newVersionLabel = null, previousFileName = null, newFileNameValue = null;
 
             if (!string.IsNullOrWhiteSpace(req.Title))
@@ -2051,6 +2004,11 @@ public class DocumentsController(
                 document.Category = string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim();
             if (req.DocumentOrigin != null)
                 document.DocumentOrigin = req.DocumentOrigin;
+            var directRelease = DirectDocumentRelease.Applies(document.Category, document.DocumentOrigin);
+            var releaseDraft = directRelease && document.Status == "draft" && (req.Category != null || req.DocumentOrigin != null);
+            if ((wasDirectRelease != directRelease || releaseDraft) && await context.ApprovalDocuments.AnyAsync(ad =>
+                ad.DocumentId == id && (ad.Status == "pending" || ad.Status == "correction_requested")))
+                return Conflict(new { success = false, error = "Complete the active workflow before changing this document's release requirements." });
 
             if (req.OwnerId.HasValue)
             {
@@ -2089,6 +2047,23 @@ public class DocumentsController(
                 }
             }
 
+            if ((wasDirectRelease != directRelease || releaseDraft) && document.CurrentVersionId.HasValue)
+            {
+                var version = await context.DocumentVersions.FirstOrDefaultAsync(v => v.VersionId == document.CurrentVersionId.Value);
+                if (version != null && releaseDraft)
+                {
+                    if (version.IsCheckedOut)
+                        return Conflict(new { success = false, error = "Check in the current file before changing its release requirements." });
+                    document.Status = version.Status = "released";
+                    version.ApprovedAt = version.UpdatedAt = DateTime.UtcNow;
+                }
+                else if (version != null && document.Status == "released" && !directRelease && version.ApprovedById == null)
+                {
+                    document.Status = version.Status = "draft";
+                    version.ApprovedAt = null;
+                    version.UpdatedAt = DateTime.UtcNow;
+                }
+            }
             document.UpdatedAt = DateTime.UtcNow;
 
             context.Documents.Update(document);
@@ -2205,11 +2180,12 @@ public class DocumentsController(
                 copiedFileName = $"{baseName} Copy {suffix++}{extension}";
 
             var now = DateTime.UtcNow;
+            var releaseOnCopy = DirectDocumentRelease.Applies(source.Category, source.DocumentOrigin);
             var copiedDocument = new DmsDocument
             {
                 DocumentId = Guid.NewGuid(), FolderId = req.DestinationFolderId,
                 Title = $"{source.Title} Copy", TrackingCode = null, OriginalDocumentId = null,
-                Status = "draft", Description = source.Description, Tags = [.. source.Tags],
+                Status = releaseOnCopy ? "released" : "draft", Description = source.Description, Tags = [.. source.Tags],
                 Department = source.Department, Category = source.Category, DocumentOrigin = source.DocumentOrigin, OwnerId = source.OwnerId,
                 CreatedAt = now, UpdatedAt = now,
             };
@@ -2219,7 +2195,7 @@ public class DocumentsController(
                 VersionNumber = "1.0", VersionLabel = sourceVersion.VersionLabel,
                 FileName = copiedFileName, FileSizeBytes = sourceVersion.FileSizeBytes,
                 MimeType = sourceVersion.MimeType, Sha256Hash = sourceVersion.Sha256Hash,
-                Status = "draft", MajorVersion = 1, MinorVersion = 0,
+                Status = copiedDocument.Status, ApprovedAt = releaseOnCopy ? now : null, MajorVersion = 1, MinorVersion = 0,
                 CreatedAt = now, UpdatedAt = now,
             };
             copiedObjectKey = $"documents/{copiedDocument.DocumentId}/{copiedVersion.VersionId}/{copiedFileName}";
@@ -2242,7 +2218,7 @@ public class DocumentsController(
             {
                 copiedDocument.DocumentId, CopiedFromDocumentId = source.DocumentId,
                 copiedDocument.FolderId, copiedVersion.FileName,
-                Status = "draft", DocIdCleared = true,
+                copiedDocument.Status, DocIdCleared = true,
             });
             return Ok(new { success = true, data = new { copiedDocument.DocumentId, copiedDocument.FolderId, copiedVersion.FileName, copiedDocument.Status, copiedDocument.TrackingCode } });
         }
@@ -2872,7 +2848,7 @@ public class DocumentsController(
     }
 }
 
-public record CreateDocumentRequest(string Title, Guid FolderId, Guid OwnerId, string? Description = null, string[]? Tags = null, string? Department = null, string? Category = null, string? OriginalDocumentId = null, Guid? AuditCycleId = null);
+public record CreateDocumentRequest(string Title, Guid FolderId, Guid OwnerId, string? Description = null, string[]? Tags = null, string? Department = null, string? Category = null, string? OriginalDocumentId = null, Guid? AuditCycleId = null, string? DocumentOrigin = null);
 public record UpdateDocumentRequest(string? Title = null, string? Status = null, string? Description = null, string[]? Tags = null, string? Department = null, string? Category = null, Guid? OwnerId = null, string? VersionLabel = null, string? FileName = null, string? DocumentOrigin = null);
 public record CopyDocumentRequest(Guid DestinationFolderId);
 public record MoveDocumentRequest(Guid DestinationFolderId);

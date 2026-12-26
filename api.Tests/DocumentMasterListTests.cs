@@ -50,7 +50,9 @@ public class DocumentMasterListTests
                 "Internal", "Procedure Owner", "Quality", createdAt, 1024, [], new string('a', 32_765) + "😀ending"),
             new(childId, Guid.NewGuid(), "000124", "Released procedure", "Procedure", "released",
                 "Released Procedure.pdf", null, null, "Rev B", modifiedAt, releasedAt, "QA Reviewer",
-                "External", "Document Owner", "IT", createdAt, 595_784, ["ISO 27001", "Quality"], "=Managed procedure\nSecond line")
+                "External", "Document Owner", "IT", createdAt, 595_784, ["ISO 27001", "Quality"], "=Managed procedure\nSecond line"),
+            new(childId, Guid.NewGuid(), null, "Template", "Template", "released", "Template.pdf", null, null,
+                "1.0", modifiedAt, releasedAt, null, "Internal", "Document Owner", "IT", createdAt, 100, [], null)
         ];
 
         var bytes = DocumentMasterListController.CreateWorkbook(entries, paths, paths[rootId], DateTime.UtcNow, 1);
@@ -92,6 +94,8 @@ public class DocumentMasterListTests
         Assert.Equal(new string('a', 32_765) + "…", documents.Cell("R2").GetString());
         Assert.Equal(1, workbook.Worksheet("Export Details").Cell("B5").GetValue<int>());
         Assert.Equal("Long metadata", workbook.Worksheet("Export Details").Cell("A7").GetString());
+        Assert.True(documents.Cell("A5").IsEmpty());
+        Assert.Equal(1, workbook.Worksheet("Export Details").Cell("B8").GetValue<int>());
     }
 
     [Fact]

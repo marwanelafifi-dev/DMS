@@ -25,6 +25,7 @@ import type { Folder } from '../../types';
 import type { RolePermissionFlags } from '../../utils/api';
 import { apiClient } from '../../utils/api';
 import { statusLabels, statusStyles } from '../../utils/documentStatus';
+import { releasesWithoutApproval } from '../../utils/directDocumentRelease';
 import { formatDateTime, formatFileSize } from '../../utils/formatters';
 import { folderAncestryById } from '../../utils/folderPath';
 import { clearDocumentEditDraft, hasActiveDocumentEditDraft, markDocumentEditActive } from '../../utils/documentEditDraft';
@@ -979,7 +980,7 @@ export function DocumentPreview({ document, folders, onNavigateToFolder, onClose
                 <Link2 className="h-4 w-4" /> Copy file link
               </button>
             )}
-            {document.status === 'draft' && onSubmitForApproval && (
+            {document.status === 'draft' && onSubmitForApproval && !releasesWithoutApproval(document.category, document.documentOrigin) && (
               <button
                 onClick={() => onSubmitForApproval(document)}
                 disabled={!documentPermissions?.submitForApproval}

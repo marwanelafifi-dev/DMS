@@ -229,6 +229,8 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
 
             if (documents.Count != request.DocumentIds.Count)
                 return BadRequest(new { success = false, error = "Some documents not found" });
+            if (!isObsoleteRequest && documents.Any(d => DirectDocumentRelease.Applies(d.Category, d.DocumentOrigin)))
+                return Conflict(new { success = false, error = "Evidence, Template, and External documents are released directly and do not enter the release approval workflow." });
 
             // One document can have only one live approval route. Without this
             // guard, submitting the same document again created a second
