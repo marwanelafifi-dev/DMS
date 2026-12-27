@@ -2,6 +2,27 @@
 
 The production-style deployment runs the same Compose project on an x86_64 Ubuntu host. Transfer a logical PostgreSQL dump, the MinIO and OCR named-volume archives, the exact application images, the source release, and the uncommitted `.env` secret file. Do not copy running container filesystems as the source of record.
 
+## Release existing QMS drafts exempt from the approval workflow
+
+Use [release-qms-exempt-drafts.sql](../scripts/release-qms-exempt-drafts.sql) to preview existing **Draft** documents in **Corporate → QMS** and its subfolders when their category is **Evidence** or **Template**, or their origin is **External**. The preview reports drafts that are in the Recycle Bin, checked out, missing a current file, or already tied to an active approval. Review the **Ready** rows before applying the change.
+
+```bash
+docker compose exec -T postgres sh -c \
+  'exec psql -P pager=off -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < scripts/release-qms-exempt-drafts.sql
+```
+
+After reviewing the preview, apply with your active DMS user UUID.
+
+```bash
+read -r -p 'Your DMS user UUID: ' actor_id
+docker compose exec -T postgres sh -c \
+  'exec psql -P pager=off -v ON_ERROR_STOP=1 -v apply=true -v actor_id="$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  sh "$actor_id" < scripts/release-qms-exempt-drafts.sql
+```
+
+The script releases each ready document and its current version and records the change in the audit trail. It uses the saved Doc ID as-is. Check that the released document and audit counts match the plan, then rerun the preview. This script requires no new migration or rebuild.
+
 ## Clear existing Doc IDs for exempt documents
 
 Apply migration 150 and deploy the API and web release that exempts **Evidence**, **Template**, and **External** files from new Doc IDs before running the cleanup. The cleanup covers **Corporate → QMS** and all its subfolders. From the DMS checkout, preview the selection first.

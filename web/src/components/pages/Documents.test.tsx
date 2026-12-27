@@ -927,6 +927,36 @@ describe('Document Library', () => {
     expect(await screen.findByText('Production Shift Handover.txt')).toBeInTheDocument();
   });
 
+  it('wraps full matching and selected destination paths in the move dialog', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.getFolders).mockResolvedValue({
+      success: true,
+      data: [
+        ...mockLibraryFolders,
+        { ...mockLibraryFolders[1], folderId: 'procedures', parentFolderId: 'folder-2', name: 'Quality Management Procedures' },
+        { ...mockLibraryFolders[1], folderId: 'hr', parentFolderId: 'procedures', name: 'Human Resources and Administration' },
+        { ...mockLibraryFolders[1], folderId: 'hiring-forms', parentFolderId: 'hr', name: 'Hiring Forms' },
+        { ...mockLibraryFolders[1], folderId: 'hiring-records', parentFolderId: 'hr', name: 'Hiring Records' },
+      ],
+    });
+    renderDocumentLibrary();
+    await user.click(await screen.findByRole('checkbox', { name: 'Select Production Shift Handover.txt' }));
+    await user.click(screen.getByRole('button', { name: 'Actions for selected items' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Move' }));
+
+    const dialog = within(screen.getByRole('dialog', { name: 'Move selected item' }));
+    await user.type(dialog.getByRole('combobox', { name: 'Search destination folders' }), 'hiring');
+    const path = 'Folder 2 / Quality Management Procedures / Human Resources and Administration / Hiring Forms';
+    const option = dialog.getByRole('option', { name: path });
+    expect(within(option).getByText(path)).toHaveClass('whitespace-normal', 'break-words');
+    expect(dialog.getByRole('option', { name: path.replace('Forms', 'Records') })).toBeInTheDocument();
+
+    await user.click(option);
+    const selected = dialog.getByText('Selected:');
+    expect(selected).toHaveTextContent(path);
+    expect(selected).toHaveClass('whitespace-normal', 'break-words');
+  });
+
   it('copies folders through the context menu to a destination', async () => {
     const user = userEvent.setup();
     renderDocumentLibrary();

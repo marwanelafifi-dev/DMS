@@ -326,7 +326,7 @@ export function LibraryBulkActions({
       }}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-[100] bg-slate-950/50" />
-          <Dialog.Content onPointerDownOutside={preventModalOutsideDismiss} onInteractOutside={preventModalOutsideDismiss} className="fixed left-1/2 top-1/2 z-[101] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-[5px] border border-[#dbe2ec] bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
+          <Dialog.Content onPointerDownOutside={preventModalOutsideDismiss} onInteractOutside={preventModalOutsideDismiss} className={`fixed left-1/2 top-1/2 z-[101] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[5px] border border-[#dbe2ec] bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 ${action === 'copy' || action === 'move' ? 'max-w-lg' : 'max-w-md'}`}>
             <div className="flex items-center justify-between border-b border-[#e2e8f0] px-5 py-4 dark:border-white/10">
               <Dialog.Title className="section-heading">{actionTitle}</Dialog.Title>
               <Dialog.Close asChild><button type="button" aria-label="Close bulk action dialog" className="text-[#718198] hover:text-[#26334d]"><X className="h-5 w-5" /></button></Dialog.Close>
@@ -355,8 +355,8 @@ export function LibraryBulkActions({
                       />
                     </div>
                     {selectedDestination && (
-                      <div className="flex items-center justify-between gap-3 border-b border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs dark:border-white/10 dark:bg-slate-900">
-                        <span className="min-w-0 truncate text-[#52627a] dark:text-slate-200">Selected: <span className="font-medium text-[#26334d] dark:text-white">{selectedDestination.path}</span></span>
+                      <div className="flex items-start justify-between gap-3 border-b border-[#e2e8f0] bg-[#f7f9fc] px-3 py-2 text-xs dark:border-white/10 dark:bg-slate-900">
+                        <span className="min-w-0 whitespace-normal break-words text-[#52627a] dark:text-slate-200">Selected: <span className="font-medium text-[#26334d] dark:text-white">{selectedDestination.path}</span></span>
                         <button type="button" onClick={() => setValue('')} className="shrink-0 font-medium text-[#1763a5] hover:underline">Clear</button>
                       </div>
                     )}
@@ -368,11 +368,11 @@ export function LibraryBulkActions({
                           aria-selected={folder.folderId === value}
                           key={folder.folderId}
                           onClick={() => { setValue(folder.folderId); setDestinationSearch(''); setError(''); }}
-                          className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm outline-none hover:bg-[#edf2f8] focus-visible:bg-[#edf2f8] dark:hover:bg-slate-800 dark:focus-visible:bg-slate-800 ${folder.folderId === value ? 'bg-[#edf4fb] font-medium text-[#1763a5] dark:bg-slate-800' : 'text-[#52627a] dark:text-slate-200'}`}
+                          className={`flex w-full items-start gap-2 px-3 py-2 text-left text-sm outline-none hover:bg-[#edf2f8] focus-visible:bg-[#edf2f8] dark:hover:bg-slate-800 dark:focus-visible:bg-slate-800 ${folder.folderId === value ? 'bg-[#edf4fb] font-medium text-[#1763a5] dark:bg-slate-800' : 'text-[#52627a] dark:text-slate-200'}`}
                         >
-                          <FolderInput className="h-4 w-4 shrink-0 text-[#718198]" aria-hidden="true" />
-                          <span className="truncate">{path}</span>
-                          {folder.folderId === value && <Check className="ml-auto h-4 w-4 shrink-0" aria-label="Selected" />}
+                          <FolderInput className="mt-0.5 h-4 w-4 shrink-0 text-[#718198]" aria-hidden="true" />
+                          <span className="min-w-0 flex-1 whitespace-normal break-words">{path}</span>
+                          {folder.folderId === value && <Check className="mt-0.5 h-4 w-4 shrink-0" aria-label="Selected" />}
                         </button>
                       )) : (
                         <p className="px-3 py-3 text-sm text-[#718198]">No folders match that name or path.</p>

@@ -1,5 +1,16 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-27 — Full folder paths in Move and Copy
+
+- The Move and Copy dialogs show the full destination folder path in search results and in the selected destination. Long paths wrap so folders with similar names can be distinguished.
+- Four targeted Document Library tests and TypeScript checks passed. Rebuild only `web` on Ubuntu. No database migration is required.
+
+## 2026-12-27 — Release existing QMS drafts exempt from approval
+
+- Drafts uploaded before the direct-release rule retain their saved status. The [QMS draft-release script](scripts/release-qms-exempt-drafts.sql) previews eligible **Evidence**, **Template**, and **External** drafts under **Corporate → QMS** and its subfolders. The preview reports checked-out files, active approvals, Recycle Bin items, and documents without a current file as skipped.
+- Apply mode releases each eligible document and its current version in one transaction with its audit entry. It assigns no new Doc IDs. The [Ubuntu runbook](docs/UBUNTU_DEPLOYMENT.md#release-existing-qms-drafts-exempt-from-the-approval-workflow) has the preview and apply commands. This script requires no migration or container rebuild.
+- Selection and skip rules passed with synthetic SQLite fixtures. The script has yet to run against PostgreSQL.
+
 ## 2026-12-27 — Task register filters and description layout
 
 - The Tasks and PCAR registers apply filters to the full set of records the signed-in user can access before paginating. Changing a filter returns the list to page 1. The summary cards show totals for the accessible register, and the page footer counts matching rows.
