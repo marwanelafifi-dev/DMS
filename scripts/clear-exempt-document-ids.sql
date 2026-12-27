@@ -1,4 +1,5 @@
--- Preview by default. Apply with psql -v ON_ERROR_STOP=1 -v apply=true
+-- Scope: Corporate / QMS and its descendants. Preview by default.
+-- Apply with psql -v ON_ERROR_STOP=1 -v apply=true
 -- -v actor_id=<active DMS user UUID> after deploying the Doc ID exemption.
 \set ON_ERROR_STOP on
 \if :{?apply}
@@ -23,23 +24,27 @@ BEGIN;
       RAISE EXCEPTION 'actor_id must identify an active DMS user';
     END IF;
   END; $$;
+  -- Keep the folder tree stable from scope selection through the update.
+  LOCK TABLE dms_folders IN SHARE MODE;
 \endif
 
 CREATE TEMP TABLE exempt_id_plan ON COMMIT DROP AS
-WITH RECURSIVE folder_paths AS (
-  SELECT folder_id, name::TEXT AS folder_path, ARRAY[folder_id] AS visited
-  FROM dms_folders
-  WHERE parent_folder_id IS NULL
+WITH RECURSIVE qms_paths AS (
+  SELECT qms.folder_id, corporate.name::TEXT || ' / ' || qms.name AS folder_path,
+         ARRAY[qms.folder_id] AS visited
+  FROM dms_folders qms
+  JOIN dms_folders corporate ON corporate.folder_id = qms.parent_folder_id
+  WHERE corporate.parent_folder_id IS NULL AND corporate.name = 'Corporate' AND qms.name = 'QMS'
   UNION ALL
   SELECT folder.folder_id, parent.folder_path || ' / ' || folder.name,
          parent.visited || folder.folder_id
   FROM dms_folders folder
-  JOIN folder_paths parent ON parent.folder_id = folder.parent_folder_id
+  JOIN qms_paths parent ON parent.folder_id = folder.parent_folder_id
   WHERE NOT (folder.folder_id = ANY(parent.visited))
 )
-SELECT doc.document_id, doc.current_version_id, doc.updated_at,
+SELECT doc.document_id, doc.folder_id, doc.current_version_id, doc.updated_at,
        COALESCE(NULLIF(version.file_name, ''), doc.title) AS file_name,
-       COALESCE(paths.folder_path, folder.name) AS folder_path,
+       paths.folder_path,
        doc.category, doc.document_origin, doc.original_document_id AS previous_id,
        CASE
          WHEN doc.deleted_at IS NOT NULL OR folder.deleted_at IS NOT NULL THEN 'Skipped: Recycle Bin'
@@ -54,7 +59,7 @@ SELECT doc.document_id, doc.current_version_id, doc.updated_at,
        END AS result
 FROM dms_documents doc
 JOIN dms_folders folder ON folder.folder_id = doc.folder_id
-LEFT JOIN folder_paths paths ON paths.folder_id = doc.folder_id
+JOIN qms_paths paths ON paths.folder_id = doc.folder_id
 LEFT JOIN dms_document_versions version ON version.version_id = doc.current_version_id
 WHERE NULLIF(BTRIM(doc.original_document_id), '') IS NOT NULL
   AND (LOWER(BTRIM(doc.category)) IN ('evidence', 'template', 'templates')
@@ -74,6 +79,7 @@ FROM exempt_id_plan GROUP BY result ORDER BY result;
     FROM exempt_id_plan plan
     WHERE plan.result = 'Ready'
       AND doc.document_id = plan.document_id
+      AND doc.folder_id = plan.folder_id
       AND doc.updated_at = plan.updated_at
       AND doc.original_document_id = plan.previous_id
       AND doc.deleted_at IS NULL

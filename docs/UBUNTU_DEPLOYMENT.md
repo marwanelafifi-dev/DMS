@@ -4,7 +4,7 @@ The production-style deployment runs the same Compose project on an x86_64 Ubunt
 
 ## Clear existing Doc IDs for exempt documents
 
-Apply migration 150 and deploy the API and web release that exempts **Evidence**, **Template**, and **External** files from new Doc IDs before running the cleanup. From the DMS checkout, preview the selection first.
+Apply migration 150 and deploy the API and web release that exempts **Evidence**, **Template**, and **External** files from new Doc IDs before running the cleanup. The cleanup covers **Corporate → QMS** and all its subfolders. From the DMS checkout, preview the selection first.
 
 ```bash
 docker compose exec -T postgres sh -c \
