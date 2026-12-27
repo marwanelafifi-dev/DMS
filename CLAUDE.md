@@ -1,11 +1,18 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-27 — Current filenames in Task and PCAR document pickers
+
+- Search results and selected document links in the Task and PCAR forms now display the current version's filename. The picker uses the saved document title when a current filename is unavailable. Searches still match the saved title, folder path, and Doc ID.
+- The reported mismatch for `SWS-25120008` came from the picker displaying the saved title `Software_development_process_r7` while the preview displayed the current filename `software_development_process_V5.docm`.
+- All 14 Tasks tests and TypeScript checks passed. Rebuild only `web` on Ubuntu. No database migration is required.
+
 ## 2026-12-26 — Direct release and Doc ID cleanup
 
 - **Evidence**, **Template**, and **External** documents release directly on upload in all folders. The classification applies to the normal upload and revision flows. They are exempt from DMS Doc ID assignment, including OCR extraction, manual entry, and ID generation. The master list reports exempt files separately from missing required Doc IDs.
 - Migration [150](infra/db/init/150_evidence_document_category.sql) makes **Evidence** available in the Document Category dropdown. On Ubuntu, apply migration 150 and rebuild `api` and `web` before using the cleanup script.
 - The [cleanup script](scripts/clear-exempt-document-ids.sql) previews existing Doc IDs on exempt files under **Corporate → QMS** and its subfolders. Apply mode requires an active DMS user UUID and writes each previous ID to the audit trail in the same transaction as the update. Recycle Bin items, documents without a current file, and documents with an active release approval are reported as skipped. See the [Ubuntu deployment runbook](docs/UBUNTU_DEPLOYMENT.md#clear-existing-doc-ids-for-exempt-documents) for commands.
-- Commit `ebee990` contains the release rules and cleanup. Verification passed for 69 API tests, 7 targeted frontend tests, and TypeScript checks. Cleanup selection and update guards passed with SQLite fixtures. A PostgreSQL cleanup run remains unverified.
+- Commit `ebee990` contains the release rules and cleanup. Verification passed for 69 API tests, 7 targeted frontend tests, and TypeScript checks. Cleanup selection and update guards passed with SQLite fixtures.
+- The user supplied Ubuntu output confirming two committed QMS cleanup runs. The first cleared 50 Doc IDs. The second cleared two more after the certificates were marked **External**. Both runs skipped one Recycle Bin item. **OLD DMS** was outside the cleanup scope.
 
 ## 2026-12-26 — Document metadata in the auditor master list
 

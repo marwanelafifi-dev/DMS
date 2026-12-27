@@ -316,13 +316,13 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
 
   const getDocumentLabel = (doc: Document) => {
     const path = getFolderPath(doc.folderId);
-    const name = doc.title || doc.name;
+    const name = doc.fileName || doc.title || doc.name;
     const documentId = doc.originalDocumentId ? ` [${doc.originalDocumentId}]` : '';
     return `${path ? `${path} / ` : ''}${name}${documentId}`;
   };
 
   const getDocumentSearchText = (doc: Document) =>
-    `${getDocumentLabel(doc)} ${doc.documentId} ${doc.originalDocumentId ?? ''} ${doc.trackingCode ?? ''}`.toLowerCase();
+    `${getDocumentLabel(doc)} ${doc.title ?? ''} ${doc.name ?? ''} ${doc.documentId} ${doc.originalDocumentId ?? ''} ${doc.trackingCode ?? ''}`.toLowerCase();
 
   const selectedLinkedFolderIds = new Set(
     [...newTask.folderIds, newTask.folderId].filter((folderId): folderId is string => Boolean(folderId)),

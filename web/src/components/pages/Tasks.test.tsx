@@ -284,9 +284,9 @@ describe('PCAR true modal behavior', () => {
     await user.click(await screen.findByRole('button', { name: 'Quality' }));
 
     await user.click(screen.getByPlaceholderText('Search file name, folder path, or Document ID...'));
-    expect(await screen.findByRole('button', { name: /Quality \/ Released procedure/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Draft procedure/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Engineering \/ Released design/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Quality / released-procedure.pdf' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /draft-procedure\.pdf/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Engineering / released-design.pdf' })).not.toBeInTheDocument();
   });
 
   it('shows only released files and supports document-ID search when no folder is selected', async () => {
@@ -312,8 +312,8 @@ describe('PCAR true modal behavior', () => {
     const documentSearch = screen.getByPlaceholderText('Search file name, folder path, or Document ID...');
     await user.type(documentSearch, 'SWS-25120007');
 
-    expect(await screen.findByRole('button', { name: /Released file.*SWS-25120007/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Draft file/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /released\.pdf.*SWS-25120007/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /draft\.pdf/i })).not.toBeInTheDocument();
   });
 
   it('lets a normal task link any file from the selected folder and dismisses the file picker', async () => {
@@ -344,14 +344,17 @@ describe('PCAR true modal behavior', () => {
 
     const documentSearch = screen.getByPlaceholderText('Search file name, folder path, or Document ID...');
     await user.click(documentSearch);
-    expect(await screen.findByRole('button', { name: /Quality \/ Draft procedure/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Engineering \/ Released design/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Quality / draft-procedure.pdf' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Engineering / released-design.pdf' })).not.toBeInTheDocument();
 
     fireEvent.mouseDown(document.body);
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Quality \/ Draft procedure/i })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Quality / draft-procedure.pdf' })).not.toBeInTheDocument());
     await user.click(documentSearch);
     fireEvent.keyDown(documentSearch, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Quality \/ Draft procedure/i })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Quality / draft-procedure.pdf' })).not.toBeInTheDocument());
+    await user.type(documentSearch, 'Draft procedure');
+    await user.click(await screen.findByRole('button', { name: 'Quality / draft-procedure.pdf' }));
+    expect(screen.getByRole('button', { name: /Quality \/ draft-procedure\.pdf ×/ })).toBeInTheDocument();
   });
 
   it('lets a normal task search every file by document ID when no folder is selected', async () => {
@@ -369,6 +372,6 @@ describe('PCAR true modal behavior', () => {
     await user.click(await screen.findByRole('button', { name: /New Task/i }));
     const documentSearch = screen.getByPlaceholderText('Search file name, folder path, or Document ID...');
     await user.type(documentSearch, 'SWS-25120008');
-    expect(await screen.findByRole('button', { name: /Draft file.*SWS-25120008/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /draft\.pdf.*SWS-25120008/i })).toBeInTheDocument();
   });
 });
