@@ -2,6 +2,18 @@
 
 The production-style deployment runs the same Compose project on an x86_64 Ubuntu host. Transfer a logical PostgreSQL dump, the MinIO and OCR named-volume archives, the exact application images, the source release, and the uncommitted `.env` secret file. Do not copy running container filesystems as the source of record.
 
+## Resend missed task assignment notifications
+
+Deploy the API version that includes `notify-task-assignees` and turn on **Global Notification Delivery**. From `/opt/dms`, preview the task numbers with your active Full Access user UUID.
+
+```bash
+read -r -p 'Your Full Access DMS user UUID: ' actor_id
+docker compose exec -T api dotnet DMS.Api.dll notify-task-assignees \
+  --actor "$actor_id" TASK-000024 TASK-000025
+```
+
+Review the active individual assignees and group members listed for the selected open or in-progress tasks. When ready, run the same command with `--apply` immediately after `"$actor_id"`. DMS reports in-app delivery and SMTP acceptance for each recipient. The command creates no reminder records and requires no migration. An attempted task-recipient pair is recorded before sending and skipped on subsequent runs. Review the per-recipient output if either channel fails.
+
 ## Release existing QMS drafts exempt from the approval workflow
 
 Use [release-qms-exempt-drafts.sql](../scripts/release-qms-exempt-drafts.sql) to preview existing **Draft** documents in **Corporate → QMS** and its subfolders when their category is **Evidence** or **Template**, or their origin is **External**. The preview reports drafts that are in the Recycle Bin, checked out, missing a current file, or already tied to an active approval. Review the **Ready** rows before applying the change.

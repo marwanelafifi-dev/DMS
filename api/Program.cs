@@ -9,7 +9,8 @@ using Hangfire.PostgreSql;
 using Minio;
 using Microsoft.EntityFrameworkCore;
 
-var builder = WebApplication.CreateBuilder(args);
+var taskNoticeCommand = args.FirstOrDefault() == "notify-task-assignees";
+var builder = WebApplication.CreateBuilder(taskNoticeCommand ? [] : args);
 QuestPDF.Settings.License = LicenseType.Community;
 
 // Database
@@ -97,6 +98,19 @@ builder.Services.AddControllers();
 builder.Services.AddHealthChecks();
 
 var app = builder.Build();
+
+if (taskNoticeCommand)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var services = scope.ServiceProvider;
+    var command = new TaskAssignmentNoticeCommand(
+        services.GetRequiredService<DmsContext>(),
+        services.GetRequiredService<AuditService>(),
+        services.GetRequiredService<NotificationService>(),
+        services.GetRequiredService<EmailService>());
+    Environment.ExitCode = await command.RunAsync(args[1..], Console.Out);
+    return;
+}
 
 // Initialize MinIO bucket on startup
 using (var scope = app.Services.CreateScope())

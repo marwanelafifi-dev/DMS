@@ -114,14 +114,33 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         bool reviewActionRequired = false,
         bool workflowNotification = false)
     {
+        var result = await NotifyWithDeliveryResultAsync(recipientUserId, actorUserId, title, body, documentId, taskId,
+            announcementId, includeActor, sendEmail, deliveryAudit, reviewActionRequired, workflowNotification);
+        return result.InAppSent;
+    }
+
+    internal async Task<(bool InAppSent, bool TaskEmailSent)> NotifyWithDeliveryResultAsync(
+        Guid recipientUserId,
+        Guid actorUserId,
+        string title,
+        string? body = null,
+        Guid? documentId = null,
+        Guid? taskId = null,
+        Guid? announcementId = null,
+        bool includeActor = false,
+        bool sendEmail = true,
+        EmailDeliveryAudit? deliveryAudit = null,
+        bool reviewActionRequired = false,
+        bool workflowNotification = false)
+    {
         if (!await emailService.AreNotificationsEnabledAsync())
-            return false;
+            return (false, false);
 
         // Most activity should remain quiet for the person who performed it.
         // Task assignment is an exception: a self-assigned task is a useful
         // durable confirmation, and its email provides the direct task link.
         if (!includeActor && recipientUserId == actorUserId)
-            return false;
+            return (false, false);
 
         // Nobody — regardless of role, and regardless of whether they're the
         // document's own owner or the person who submitted it — should ever
@@ -137,9 +156,9 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 .Select(d => (Guid?)d.FolderId)
                 .FirstOrDefaultAsync();
             if (!folderId.HasValue)
-                return false; // the document no longer exists
+                return (false, false);
             if (!await accessOverrideService.HasDocumentReadAccessAsync(recipientUserId, documentId.Value, folderId.Value))
-                return false;
+                return (false, false);
         }
 
         var source = documentId.HasValue ? "document" : taskId.HasValue ? "task" : announcementId.HasValue ? "announcement" : "notification";
@@ -166,20 +185,20 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         // (EmailService.SendAsync's own no-op-on-unconfigured behavior),
         // exactly like every other outbound email in this app.
         if (!sendEmail)
-            return inAppSent;
+            return (inAppSent, false);
 
         if ((taskId.HasValue || workflowNotification) && await context.Users.AsNoTracking()
             .AnyAsync(u => u.UserId == recipientUserId && u.Role != null && u.Role.ToLower() == "auditor"))
-            return inAppSent;
+            return (inAppSent, false);
 
         if (documentId.HasValue)
             await SendDocumentEmailAsync(recipientUserId, documentId.Value, title, body, audit, reviewActionRequired);
         else if (taskId.HasValue)
-            await SendTaskEmailAsync(recipientUserId, taskId.Value, title, body, audit);
-        return inAppSent;
+            return (inAppSent, await SendTaskEmailAsync(recipientUserId, taskId.Value, title, body, audit));
+        return (inAppSent, false);
     }
 
-    private async Task SendTaskEmailAsync(Guid recipientUserId, Guid taskId, string title, string? body, EmailDeliveryAudit audit)
+    private async Task<bool> SendTaskEmailAsync(Guid recipientUserId, Guid taskId, string title, string? body, EmailDeliveryAudit audit)
     {
         try
         {
@@ -187,13 +206,13 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 .Where(u => u.UserId == recipientUserId && u.IsActive)
                 .Select(u => new { u.Email, u.FullName })
                 .FirstOrDefaultAsync();
-            if (recipient == null || string.IsNullOrWhiteSpace(recipient.Email)) return;
+            if (recipient == null || string.IsNullOrWhiteSpace(recipient.Email)) return false;
 
             var task = await context.Tasks.AsNoTracking()
                 .Where(t => t.TaskId == taskId)
                 .Select(t => new { t.Title, t.Description, t.DueDate, t.TaskType })
                 .FirstOrDefaultAsync();
-            if (task == null) return;
+            if (task == null) return false;
 
             var portalUrl = (configuration["Google:FrontendRedirectUrl"] ?? "http://localhost:5174/").TrimEnd('/');
             var taskUrl = $"{portalUrl}/{(task.TaskType == "pcar" ? "pcars" : "tasks")}?highlight={taskId}";
@@ -218,11 +237,12 @@ public class NotificationService(DmsContext context, EmailService emailService, 
                 </a>
                 """;
             var html = EmailService.BuildBrandedHtml(title, "#002E5C", bodyHtml);
-            await emailService.SendAsync(recipient.Email, $"DMS - {title}", html, audit);
+            return await emailService.SendAsync(recipient.Email, $"DMS - {title}", html, audit);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error sending task notification email for task {TaskId} to user {UserId}", taskId, recipientUserId);
+            return false;
         }
     }
 
