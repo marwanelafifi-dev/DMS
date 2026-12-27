@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,6 +64,41 @@ describe('PCAR true modal behavior', () => {
       <AuthContext.Provider value={auth}><Tasks mode="pcar" /></AuthContext.Provider>
     </MemoryRouter>,
   );
+
+  it('counts the entire Tasks register and resets to filtered page one from a later page', async () => {
+    const user = userEvent.setup();
+    const completed = Array.from({ length: 10 }, (_, index) => ({
+      ...task, taskId: `completed-${index}`, taskType: 'task', title: `Completed task ${index}`, status: 'done',
+    }));
+    const open = Array.from({ length: 3 }, (_, index) => ({
+      ...task, taskId: `open-${index}`, taskType: 'task', title: `Open task ${index}`, status: 'open',
+    }));
+    const registerStats = { total: 13, open: 3, done: 10, inProgress: 0, overdue: 0 };
+    vi.mocked(apiClient.getTasks).mockImplementation(async (params) => ({
+      success: true,
+      data: params.status === 'open' || params.page === 2 ? open : completed,
+      totalCount: params.status === 'open' ? 3 : 13,
+      totalPages: params.status === 'open' ? 1 : 2,
+      registerStats,
+    }));
+
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <AuthContext.Provider value={auth}><Tasks mode="tasks" /></AuthContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Page 1 of 2 (13 total tasks)')).toBeInTheDocument();
+    expect(within(screen.getByText('Open', { exact: true, selector: 'p' }).parentElement!).getByText('3')).toBeInTheDocument();
+    expect(screen.queryByText('Open task 0')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Page 2 of 2 (13 total tasks)')).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter tasks by status' }), 'open');
+
+    expect(await screen.findByText('Page 1 of 1 (3 matching tasks)')).toBeInTheDocument();
+    expect(screen.getByText('Open task 0')).toBeInTheDocument();
+    expect(apiClient.getTasks).toHaveBeenLastCalledWith(expect.objectContaining({ register: 'tasks', page: 1, status: 'open' }));
+    expect(within(screen.getByText('Completed', { exact: true, selector: 'p' }).parentElement!).getByText('10')).toBeInTheDocument();
+  });
 
   it('does not close on backdrop click and closes from its X control', async () => {
     const user = userEvent.setup();
@@ -199,6 +234,43 @@ describe('PCAR true modal behavior', () => {
     expect(steps).toHaveTextContent('Upload the approved versions.');
     expect(steps).not.toHaveTextContent('4-Upload the approved versions.');
     expect(screen.getByText('4 steps')).toBeInTheDocument();
+  });
+
+  it('preserves headings, paragraphs and evidence lines in a saved description', async () => {
+    const normalTask = {
+      ...task,
+      taskType: 'task',
+      approvalId: undefined,
+      title: 'Customer Support changes and evidence',
+      description: [
+        '1-SOP Updates:',
+        'Ensure the SOP includes quarterly meetings.',
+        '',
+        'Add a new section titled Templates.',
+        '',
+        '2-Required Evidence:',
+        'Monthly KPI reports.',
+        'Quarterly review records.',
+        'Blank copies of all templates listed in the SOP.',
+      ].join('\r\n'),
+    };
+    vi.mocked(apiClient.getTasks).mockResolvedValue({ success: true, data: [normalTask], totalCount: 1, totalPages: 1 });
+    vi.mocked(apiClient.getTask).mockResolvedValue({ success: true, data: { ...normalTask, linkedDocuments: [], linkedFolders: [] } });
+    render(
+      <MemoryRouter initialEntries={[`/tasks?highlight=${normalTask.taskId}`]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <AuthContext.Provider value={auth}><Tasks /></AuthContext.Provider>
+      </MemoryRouter>,
+    );
+
+    const steps = within(await screen.findByRole('list', { name: 'Task steps' }));
+    expect(steps.getByText('SOP Updates:').tagName).toBe('STRONG');
+    expect(steps.getByText('Required Evidence:').tagName).toBe('STRONG');
+    const instructions = steps.getByText(/Ensure the SOP/);
+    expect(instructions).toHaveClass('whitespace-pre-wrap');
+    expect(instructions.textContent).toBe('Ensure the SOP includes quarterly meetings.\n\nAdd a new section titled Templates.');
+    const evidence = steps.getByText(/Monthly KPI reports/);
+    expect(evidence).toHaveClass('whitespace-pre-wrap');
+    expect(evidence.textContent).toBe('Monthly KPI reports.\nQuarterly review records.\nBlank copies of all templates listed in the SOP.');
   });
 
   it('shows Quality/Auditor verification controls only when the dedicated permission is granted', async () => {

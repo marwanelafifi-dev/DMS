@@ -1,5 +1,11 @@
 # Enterprise DMS v7.4 — Development Notes
 
+## 2026-12-27 — Task register filters and description layout
+
+- The Tasks and PCAR registers apply filters to the full set of records the signed-in user can access before paginating. Changing a filter returns the list to page 1. The summary cards show totals for the accessible register, and the page footer counts matching rows.
+- Read-only task descriptions preserve saved line breaks and blank lines. Numbered sections display their headings separately and keep each evidence item on its own line. Legacy single-line numbered descriptions still display as steps.
+- Rebuild `api` and `web` on Ubuntu. No database migration is required. All 70 API tests, 16 Tasks UI tests, and TypeScript checks passed locally.
+
 ## 2026-12-27 — Current filenames in Task and PCAR document pickers
 
 - Search results and selected document links in the Task and PCAR forms now display the current version's filename. The picker uses the saved document title when a current filename is unavailable. Searches still match the saved title, folder path, and Doc ID.

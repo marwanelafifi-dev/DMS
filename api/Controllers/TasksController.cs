@@ -35,6 +35,7 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
     [HttpGet]
     public async Task<ActionResult<object>> GetMyTasks(
         [FromQuery] string? status,
+        [FromQuery] TaskRegisterFilters filters,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 100,
         [FromQuery] int? limit = null)
@@ -47,7 +48,8 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
             var role = await GetPageAccessRoleAsync(context, userId);
             var canEditAllOpenDescriptions = role?.BypassFolderPermissions == true
                 || string.Equals(role?.Role, "Quality", StringComparison.OrdinalIgnoreCase);
-            var result = await taskService.GetMyTasksAsync(userId, CanViewAllTasks(role), role?.CanManageAllTasks == true, canEditAllOpenDescriptions, status, page, pageSize);
+            var result = await taskService.GetMyTasksAsync(userId, CanViewAllTasks(role), role?.CanManageAllTasks == true,
+                canEditAllOpenDescriptions, status, page, pageSize, filters);
 
             logger.LogInformation("Retrieved {Count} tasks for user {UserId}", result.Items.Count, userId);
 
@@ -57,9 +59,10 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
                 data = result.Items,
                 count = result.TotalCount,
                 totalCount = result.TotalCount,
-                page,
+                page = result.Page,
                 pageSize,
-                totalPages = Math.Max(1, (int)Math.Ceiling(result.TotalCount / (double)pageSize))
+                totalPages = Math.Max(1, (int)Math.Ceiling(result.TotalCount / (double)pageSize)),
+                registerStats = result.RegisterStats,
             });
         }
         catch (Exception ex)

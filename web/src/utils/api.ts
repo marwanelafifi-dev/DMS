@@ -971,7 +971,9 @@ class APIClient {
 
   // Tasks
   async getTasks(params?: any) {
-    const { data } = await this.client.get<ApiResponse>('/tasks', { params });
+    const { data } = await this.client.get<ApiResponse & {
+      registerStats?: { total: number; open: number; inProgress: number; done: number; overdue: number } | null;
+    }>('/tasks', { params });
     return {
       ...data,
       data: Array.isArray(data.data) ? data.data.map(task => this.normalizeTask(task)) : data.data,

@@ -95,23 +95,23 @@ function normalizeTaskDescription(description?: string): string {
   return description?.replace(/&(?:#x0*20|#0*32|nbsp);/gi, ' ').replace(/\r\n?/g, '\n').trim() ?? '';
 }
 
-function getDescriptionSteps(description?: string): string[] {
-  const text = normalizeTaskDescription(description);
-  if (!text) return [];
-
-  // Pasted procedures sometimes lose the space between a sentence and the
-  // next marker ("...2026.4-Upload..."). Keep the sentence punctuation in
-  // the prior step while still recognizing that next numbered instruction.
-  const matches = [...text.matchAll(/(^|[\s.!?])(\d+)[.)-]\s*/g)];
-  if (matches.length < 2) return [];
+function getDescriptionSteps(text: string) {
+  // Multiline text already has intentional line breaks. Read its step markers
+  // at the start of each line, keeping dates and numbers in the body intact.
+  // Single-line legacy text can also have markers after sentence punctuation.
+  const multiline = text.includes('\n');
+  const matches = [...text.matchAll(multiline
+    ? /(^|\n)[\t ]*(\d+)[.)-][\t ]*(?=\S)/g
+    : /(^|[\s.!?])(\d+)[.)-]\s*(?=\S)/g)];
+  if (matches[0]?.index !== 0 || (!multiline && matches.length < 2)) return [];
 
   return matches
     .map((match, index) => {
       const next = matches[index + 1];
       const nextMarkerStart = next ? (next.index ?? 0) + next[1].length : undefined;
-      return text.slice((match.index ?? 0) + match[0].length, nextMarkerStart).trim();
+      return { number: match[2], text: text.slice((match.index ?? 0) + match[0].length, nextMarkerStart).trim() };
     })
-    .filter(Boolean);
+    .filter(step => step.text);
 }
 
 function TaskDescription({ description, variant = 'detail' }: { description?: string; variant?: 'detail' | 'preview' }) {
@@ -121,7 +121,7 @@ function TaskDescription({ description, variant = 'detail' }: { description?: st
   if (!text) return null;
 
   if (variant === 'preview') {
-    const preview = steps.length > 0 ? steps[0] : text.replace(/\s+/g, ' ');
+    const preview = (steps[0]?.text ?? text).replace(/\s+/g, ' ');
     return (
       <p className="mt-1.5 flex items-start gap-2 text-sm leading-5 text-[#52627a] dark:text-slate-300" title={text}>
         {steps.length > 0 && <span className="mt-0.5 shrink-0 rounded bg-[#eef4fb] px-1.5 py-0.5 text-[11px] font-semibold leading-4 text-[#2f6f9f] dark:bg-blue-500/15 dark:text-blue-200">{steps.length} steps</span>}
@@ -133,17 +133,25 @@ function TaskDescription({ description, variant = 'detail' }: { description?: st
   if (steps.length > 0) {
     return (
       <ol className="mt-3 space-y-2.5" aria-label="Task steps">
-        {steps.map((step, index) => (
-          <li key={`${index}-${step}`} className="flex gap-3 text-sm leading-6 text-[#52627a] dark:text-slate-300">
-            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#eaf3fb] text-[11px] font-semibold text-[#2f6f9f] dark:bg-blue-500/15 dark:text-blue-200">{index + 1}</span>
-            <span>{step}</span>
-          </li>
-        ))}
+        {steps.map((step, index) => {
+          const firstLineEnd = step.text.indexOf('\n');
+          const firstLine = firstLineEnd > 0 ? step.text.slice(0, firstLineEnd).trimEnd() : '';
+          const hasHeading = firstLine.endsWith(':');
+          return (
+            <li key={`${step.number}-${index}`} className="flex gap-3 text-sm leading-6 text-[#52627a] dark:text-slate-300">
+              <span className="mt-0.5 flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-[#eaf3fb] px-1 text-[11px] font-semibold text-[#2f6f9f] dark:bg-blue-500/15 dark:text-blue-200">{step.number}</span>
+              <div className="min-w-0 flex-1 break-words">
+                {hasHeading && <strong className="block font-semibold text-[#26334d] dark:text-white">{firstLine}</strong>}
+                <p className="whitespace-pre-wrap">{hasHeading ? step.text.slice(firstLineEnd + 1) : step.text}</p>
+              </div>
+            </li>
+          );
+        })}
       </ol>
     );
   }
 
-  return <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-[#52627a] dark:text-slate-300">{text}</p>;
+  return <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#52627a] dark:text-slate-300">{text}</p>;
 }
 
 
@@ -240,24 +248,33 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [taskStats, setTaskStats] = useState({ total: 0, open: 0, inProgress: 0, done: 0, overdue: 0 });
+  const registerRequestId = useRef(0);
 
   const loadTasks = async (targetPage = page) => {
+    const requestId = ++registerRequestId.current;
     setIsLoading(true);
     setLoadError(null);
     try {
-      // PCAR compliance filters must search the complete accessible register,
-      // not only the current ten-row page.
-      const res = await apiClient.getTasks(mode === 'pcar' ? { limit: 500 } : { page: targetPage, pageSize: PAGE_SIZE });
-      const allTasks = res.data || [];
-      const pageItems = allTasks.filter((task: Task) => mode === 'pcar' ? task.taskType === 'pcar' : task.taskType !== 'pcar');
-      setTasks(pageItems);
-      const count = pageItems.length;
-      setTotalCount(count);
-      setTotalPages(res.totalPages ?? (Math.ceil(count / PAGE_SIZE) || 1));
+      const res = await apiClient.getTasks({
+        register: mode, page: targetPage, pageSize: mode === 'pcar' ? 200 : PAGE_SIZE,
+        search: searchQuery.trim() || undefined,
+        status: statusFilter || undefined,
+        priority: priorityFilter || undefined,
+        auditStage: mode === 'tasks' ? auditStageFilter || undefined : undefined,
+        findingSeverity: mode === 'pcar' ? findingSeverityFilter || undefined : undefined,
+        clause: mode === 'pcar' ? clauseFilter.trim() || undefined : undefined,
+        ownerId: mode === 'pcar' ? ownerFilter || undefined : undefined,
+      });
+      if (requestId !== registerRequestId.current) return;
+      setTasks(res.data || []);
+      setTotalCount(res.totalCount ?? 0);
+      setTotalPages(res.totalPages ?? 1);
+      if (res.registerStats) setTaskStats(res.registerStats);
     } catch (err: any) {
-      setLoadError(err.response?.data?.error || 'Failed to reach the API');
+      if (requestId === registerRequestId.current) setLoadError(err.response?.data?.error || 'Failed to reach the API');
     } finally {
-      setIsLoading(false);
+      if (requestId === registerRequestId.current) setIsLoading(false);
     }
   };
 
@@ -348,6 +365,11 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
 
   useEffect(() => {
     loadTasks(page);
+    return () => { registerRequestId.current += 1; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, mode, searchQuery, statusFilter, priorityFilter, auditStageFilter, findingSeverityFilter, clauseFilter, ownerFilter]);
+
+  useEffect(() => {
     loadUsers();
     loadGroups();
     loadAuditCycles();
@@ -355,7 +377,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     loadDocuments();
     loadFolders();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, mode]);
+  }, [mode]);
 
   useEffect(() => {
     if (!showAddForm || (!newTask.assignedTo && !newTask.assignedToGroupId)) {
@@ -380,32 +402,9 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     return () => { cancelled = true; };
   }, [showAddForm, newTask.assignedTo, newTask.assignedToGroupId, newTask.documentIds, newTask.folderIds, newTask.documentId, newTask.folderId, newTask.directManagerId]);
 
-  const filteredTasks = tasks.filter(task => {
-    const matchesSearch = task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (task.description?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false) ||
-      (task.taskNumber?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false) ||
-      (task.findingNumber?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false) ||
-      (task.standardClause?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false) ||
-      (task.auditorNotes?.toLowerCase().includes(searchQuery.toLowerCase()) ?? false);
-    const matchesStatus = !statusFilter || task.status === statusFilter;
-    const matchesPriority = !priorityFilter || task.priority === priorityFilter;
-    const matchesSeverity = !findingSeverityFilter || task.findingSeverity === findingSeverityFilter;
-    const matchesClause = !clauseFilter || (task.standardClause?.toLowerCase().includes(clauseFilter.toLowerCase()) ?? false);
-    const matchesOwner = !ownerFilter || task.assignedTo === ownerFilter || task.assignedToGroupId === ownerFilter || task.assignedBy === ownerFilter;
-    const matchesAuditStage = !auditStageFilter || task.auditStage === auditStageFilter;
-    return matchesSearch && matchesStatus && matchesPriority && matchesSeverity && matchesClause && matchesOwner && matchesAuditStage;
-  });
-
-  const taskStats = {
-    total: totalCount,
-    open: tasks.filter(t => t.status === 'open').length,
-    inProgress: tasks.filter(t => t.status === 'in_progress').length,
-    done: tasks.filter(t => t.status === 'done').length,
-    overdue: tasks.filter(t => {
-      const due = new Date(t.dueDate);
-      return t.status !== 'done' && due < new Date();
-    }).length,
-  };
+  const currentPage = Math.min(page, totalPages);
+  const hasRegisterFilters = Boolean(searchQuery.trim() || statusFilter || priorityFilter
+    || (mode === 'tasks' ? auditStageFilter : findingSeverityFilter || clauseFilter.trim() || ownerFilter));
 
   const highlightedTask = highlightTaskId
     ? tasks.find((task) => task.taskId === highlightTaskId) ?? fetchedHighlightTask ?? undefined
@@ -973,6 +972,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
       const response = await apiClient.importTasks(file);
       const result = response.data ?? { created: [], skipped: [] };
       setTaskImportResult(result);
+      setPage(1);
       await loadTasks(1);
     } catch (err: any) {
       showError(err.response?.data?.error || 'Failed to import tasks');
@@ -1661,17 +1661,17 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
             type="text"
             placeholder="Search tasks..."
             className="field-control h-10 w-full pl-10 pr-4"
-            aria-label="Search PCAR records"
+            aria-label={mode === 'pcar' ? 'Search PCAR records' : 'Search tasks'}
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
           />
         </div>
 
         <select
           className="field-control h-10 w-full px-4 md:w-auto"
-          aria-label="Filter PCAR records by status"
+          aria-label={mode === 'pcar' ? 'Filter PCAR records by status' : 'Filter tasks by status'}
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
         >
           <option value="">All Status</option>
           <option value="open">Open</option>
@@ -1682,9 +1682,9 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
 
         <select
           className="field-control h-10 w-full px-4 md:w-auto"
-          aria-label="Filter PCAR records by priority"
+          aria-label={mode === 'pcar' ? 'Filter PCAR records by priority' : 'Filter tasks by priority'}
           value={priorityFilter}
-          onChange={(e) => setPriorityFilter(e.target.value)}
+          onChange={(e) => { setPriorityFilter(e.target.value); setPage(1); }}
         >
           <option value="">All Priorities</option>
           <option value="low">Low</option>
@@ -1693,20 +1693,20 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
           <option value="critical">Critical</option>
         </select>
         {mode === 'pcar' && <>
-          <select className="field-control h-10 w-full px-4 md:w-auto" aria-label="Filter PCAR records by finding severity" value={findingSeverityFilter} onChange={(event) => setFindingSeverityFilter(event.target.value)}>
+          <select className="field-control h-10 w-full px-4 md:w-auto" aria-label="Filter PCAR records by finding severity" value={findingSeverityFilter} onChange={(event) => { setFindingSeverityFilter(event.target.value); setPage(1); }}>
             <option value="">All severities</option>
             <option value="observation">Observation</option>
             <option value="minor_ncr">Minor NCR</option>
             <option value="major_ncr">Major NCR</option>
           </select>
-          <input className="field-control h-10 w-full px-4 md:w-52" aria-label="Filter PCAR records by clause" placeholder="Clause / standard" value={clauseFilter} onChange={(event) => setClauseFilter(event.target.value)} />
-          <select className="field-control h-10 w-full px-4 md:w-auto" aria-label="Filter PCAR records by owner" value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)}>
+          <input className="field-control h-10 w-full px-4 md:w-52" aria-label="Filter PCAR records by clause" placeholder="Clause / standard" value={clauseFilter} onChange={(event) => { setClauseFilter(event.target.value); setPage(1); }} />
+          <select className="field-control h-10 w-full px-4 md:w-auto" aria-label="Filter PCAR records by owner" value={ownerFilter} onChange={(event) => { setOwnerFilter(event.target.value); setPage(1); }}>
             <option value="">All owners</option>
             {users.map((user) => <option key={user.userId} value={user.userId}>{user.fullName}</option>)}
             {groups.map((group) => <option key={`group-${group.groupId}`} value={group.groupId}>{group.name} (group)</option>)}
           </select>
         </>}
-        {mode === 'tasks' && <select className="field-control h-10 w-full px-4 md:w-auto" aria-label="Filter tasks by audit stage" value={auditStageFilter} onChange={(event) => setAuditStageFilter(event.target.value)}>
+        {mode === 'tasks' && <select className="field-control h-10 w-full px-4 md:w-auto" aria-label="Filter tasks by audit stage" value={auditStageFilter} onChange={(event) => { setAuditStageFilter(event.target.value); setPage(1); }}>
           <option value="">All audit stages</option>
           <option value="preparation">Preparation</option>
           <option value="internal_audit">Internal Audit</option>
@@ -1739,20 +1739,20 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Priority</th>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Due Date</th>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Action</th>
-                  {(canManageAllTasks || canDeleteTasks || canReassignTasks || filteredTasks.some((task) => task.canManage)) && (
+                  {(canManageAllTasks || canDeleteTasks || canReassignTasks || tasks.some((task) => task.canManage)) && (
                     <th className="px-6 py-3 text-center text-sm font-semibold text-navy-900 dark:text-white">Actions</th>
                   )}
                 </tr>
               </thead>
               <tbody>
-                {filteredTasks.length === 0 ? (
+                {tasks.length === 0 ? (
                   <tr>
-                    <td colSpan={(canManageAllTasks || canDeleteTasks || canReassignTasks || filteredTasks.some((task) => task.canManage)) ? 8 : 7} className="px-6 py-8 text-center text-gray-500 dark:text-gray-400">
+                    <td colSpan={(canManageAllTasks || canDeleteTasks || canReassignTasks || tasks.some((task) => task.canManage)) ? 8 : 7} className="px-6 py-8 text-center text-gray-500 dark:text-gray-400">
                       No tasks found
                     </td>
                   </tr>
                 ) : (
-                  filteredTasks.map((task, idx) => (
+                  tasks.map((task, idx) => (
                     <tr
                       key={task.taskId}
                       onClick={() => setSelectedTaskId(task.taskId)}
@@ -1958,17 +1958,17 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
           </div>
 
           {/* Pagination */}
-          {totalPages > 1 && (
+          {(totalPages > 1 || (hasRegisterFilters && totalCount > 0)) && (
             <div className="flex flex-col items-stretch gap-3 border-t border-gray-200 bg-gray-50 px-4 py-4 dark:border-navy-700 dark:bg-navy-900 sm:flex-row sm:items-center sm:justify-between sm:px-6">
               <p className="text-sm text-gray-600 dark:text-gray-400">
-                Page {page} of {totalPages} ({totalCount} total tasks)
+                Page {currentPage} of {totalPages} ({totalCount} {hasRegisterFilters ? 'matching' : 'total'} {mode === 'pcar' ? 'PCARs' : 'tasks'})
               </p>
-              <div className="flex justify-end gap-2">
+              {totalPages > 1 && <div className="flex justify-end gap-2">
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setPage(Math.max(1, page - 1))}
-                  disabled={page === 1}
+                  onClick={() => setPage(currentPage - 1)}
+                  disabled={currentPage === 1}
                 >
                   <ChevronLeft className="w-4 h-4 mr-1 inline" />
                   Previous
@@ -1976,13 +1976,13 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setPage(Math.min(totalPages, page + 1))}
-                  disabled={page === totalPages}
+                  onClick={() => setPage(currentPage + 1)}
+                  disabled={currentPage === totalPages}
                 >
                   Next
                   <ChevronRight className="w-4 h-4 ml-1 inline" />
                 </Button>
-              </div>
+              </div>}
             </div>
           )}
         </Card>

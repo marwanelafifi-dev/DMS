@@ -4,6 +4,19 @@ using Microsoft.EntityFrameworkCore;
 
 namespace DMS.Api.Services;
 
+public sealed class TaskRegisterFilters
+{
+    public string? Register { get; set; }
+    public string? Search { get; set; }
+    public string? Priority { get; set; }
+    public string? AuditStage { get; set; }
+    public string? FindingSeverity { get; set; }
+    public string? Clause { get; set; }
+    public Guid? OwnerId { get; set; }
+}
+
+public sealed record TaskRegisterStats(int Total, int Open, int InProgress, int Done, int Overdue);
+
 public class TaskService(DmsContext context, AuditService auditService, NotificationService notificationService, AccessOverrideService accessOverrideService, ILogger<TaskService> logger)
 {
     // A task assigned to a Group is one shared item visible to every member —
@@ -243,17 +256,31 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
         return memberIds.Count > 0 && memberIds.All(eligibleUserIds.Contains);
     }
 
-    public async Task<(List<object> Items, int TotalCount)> GetMyTasksAsync(Guid userId, bool canViewAllTasks, bool canManageAllTasks, bool canEditAllOpenDescriptions, string? status = null, int page = 1, int pageSize = 100)
+    public async Task<(List<object> Items, int TotalCount, int Page, TaskRegisterStats? RegisterStats)> GetMyTasksAsync(
+        Guid userId, bool canViewAllTasks, bool canManageAllTasks, bool canEditAllOpenDescriptions,
+        string? status = null, int page = 1, int pageSize = 100, TaskRegisterFilters? filters = null)
     {
         try
         {
             var query = GetVisibleTasksQuery(userId, canViewAllTasks);
 
-            if (!string.IsNullOrEmpty(status))
-                query = query.Where(t => t.Status == status);
-
             var today = DateTime.UtcNow.Date;
+            TaskRegisterStats? registerStats = null;
+            if (filters?.Register is "tasks" or "pcar")
+            {
+                query = filters.Register == "pcar" ? query.Where(t => t.TaskType == "pcar") : query.Where(t => t.TaskType != "pcar");
+                registerStats = await GetRegisterStatsQuery(query, today).SingleOrDefaultAsync()
+                    ?? new TaskRegisterStats(0, 0, 0, 0, 0);
+                query = ApplyRegisterFilters(query, filters, status);
+            }
+            else if (!string.IsNullOrEmpty(status))
+            {
+                query = query.Where(t => t.Status == status);
+            }
+
             var totalCount = await query.CountAsync();
+            if (registerStats != null)
+                page = Math.Min(page, Math.Max(1, (int)Math.Ceiling(totalCount / (double)pageSize)));
             var manageableTaskIds = (canManageAllTasks ? context.Tasks : GetScopedTaskAuthorityQuery(userId))
                 .Select(task => task.TaskId);
 
@@ -261,6 +288,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
                 .OrderBy(t => !t.DueDate.HasValue)
                 .ThenBy(t => t.DueDate)
                 .ThenByDescending(t => t.CreatedAt)
+                .ThenBy(t => t.TaskId)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(t => new
@@ -307,19 +335,61 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
                     t.QaReviewedAt,
                     CanManage = manageableTaskIds.Contains(t.TaskId),
                     CanEditDescription = t.Status == "open" && (canEditAllOpenDescriptions || t.ManagerId == userId),
-                    IsOverdue = t.DueDate.HasValue && t.DueDate < today && t.Status != "completed",
+                    IsOverdue = t.DueDate.HasValue && t.DueDate < today && t.Status != "completed" && t.Status != "done",
                     t.CreatedAt,
                     t.UpdatedAt
                 })
                 .ToListAsync();
 
-            return (tasks.Cast<object>().ToList(), totalCount);
+            return (tasks.Cast<object>().ToList(), totalCount, page, registerStats);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Error getting tasks for user {UserId}", userId);
             throw;
         }
+    }
+
+    internal static IQueryable<TaskRegisterStats> GetRegisterStatsQuery(IQueryable<DmsTask> query, DateTime today) =>
+        query.GroupBy(_ => 1).Select(group => new TaskRegisterStats(
+            group.Count(),
+            group.Count(t => t.Status == "open"),
+            group.Count(t => t.Status == "in_progress"),
+            group.Count(t => t.Status == "completed" || t.Status == "done"),
+            group.Count(t => t.DueDate < today && t.Status != "completed" && t.Status != "done")
+        ));
+
+    internal static IQueryable<DmsTask> ApplyRegisterFilters(IQueryable<DmsTask> query, TaskRegisterFilters filters, string? status)
+    {
+        if (status is "done" or "completed")
+            query = query.Where(t => t.Status == "completed" || t.Status == "done");
+        else if (!string.IsNullOrEmpty(status))
+            query = query.Where(t => t.Status == status);
+
+        if (!string.IsNullOrWhiteSpace(filters.Search))
+        {
+            var search = filters.Search.Trim().ToLowerInvariant();
+            query = query.Where(t => t.Title.ToLower().Contains(search)
+                || (t.Description != null && t.Description.ToLower().Contains(search))
+                || (t.TaskNumber != null && t.TaskNumber.ToLower().Contains(search))
+                || (t.FindingNumber != null && t.FindingNumber.ToLower().Contains(search))
+                || (t.StandardClause != null && t.StandardClause.ToLower().Contains(search))
+                || (t.AuditorNotes != null && t.AuditorNotes.ToLower().Contains(search)));
+        }
+        if (!string.IsNullOrEmpty(filters.Priority))
+            query = query.Where(t => (t.RiskSeverity ?? "medium") == filters.Priority);
+        if (!string.IsNullOrEmpty(filters.AuditStage))
+            query = query.Where(t => t.AuditStage == filters.AuditStage);
+        if (!string.IsNullOrEmpty(filters.FindingSeverity))
+            query = query.Where(t => t.FindingSeverity == filters.FindingSeverity);
+        if (!string.IsNullOrWhiteSpace(filters.Clause))
+        {
+            var clause = filters.Clause.Trim().ToLowerInvariant();
+            query = query.Where(t => t.StandardClause != null && t.StandardClause.ToLower().Contains(clause));
+        }
+        if (filters.OwnerId.HasValue)
+            query = query.Where(t => t.AssignedToId == filters.OwnerId || t.AssignedToGroupId == filters.OwnerId || t.ManagerId == filters.OwnerId);
+        return query;
     }
 
     public async Task<TaskResult> CompleteTaskAsync(Guid taskId, Guid userId, string? comment = null, bool canManageAllTasks = false)
