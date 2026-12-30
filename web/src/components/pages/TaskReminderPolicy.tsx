@@ -15,7 +15,7 @@ const DEFAULT_POLICY: TaskNotificationPolicy = {
   overdue: { enabled: true, daysBeforeDue: 0, recipients: { assignee: true, folderOwner: true, directManager: true, quality: true, fullAccess: true } },
 };
 
-const STAGES: Array<{ key: keyof Omit<TaskNotificationPolicy, 'enabled'>; label: string; editableDays?: boolean }> = [
+const STAGES: Array<{ key: keyof Omit<TaskNotificationPolicy, 'enabled' | 'pcarRepeatDays'>; label: string; editableDays?: boolean }> = [
   { key: 'creation', label: 'When created' },
   { key: 'firstBeforeDue', label: 'Before due date', editableDays: true },
   { key: 'secondBeforeDue', label: 'Before due date', editableDays: true },
@@ -48,13 +48,13 @@ export function TaskReminderPolicy() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const updateStage = (key: keyof Omit<TaskNotificationPolicy, 'enabled'>, update: Partial<TaskReminderStage>) =>
+  const updateStage = (key: keyof Omit<TaskNotificationPolicy, 'enabled' | 'pcarRepeatDays'>, update: Partial<TaskReminderStage>) =>
     setPolicy((current) => ({ ...current, [key]: { ...current[key], ...update } }));
 
-  const updateRecipient = (key: keyof Omit<TaskNotificationPolicy, 'enabled'>, recipient: keyof TaskReminderStage['recipients'], checked: boolean) =>
+  const updateRecipient = (key: keyof Omit<TaskNotificationPolicy, 'enabled' | 'pcarRepeatDays'>, recipient: keyof TaskReminderStage['recipients'], checked: boolean) =>
     setPolicy((current) => ({ ...current, [key]: { ...current[key], recipients: { ...current[key].recipients, [recipient]: checked } } }));
 
-  const updateRoleRecipient = (key: keyof Omit<TaskNotificationPolicy, 'enabled'>, recipient: 'qualityUserIds' | 'fullAccessUserIds', userId: string, checked: boolean) =>
+  const updateRoleRecipient = (key: keyof Omit<TaskNotificationPolicy, 'enabled' | 'pcarRepeatDays'>, recipient: 'qualityUserIds' | 'fullAccessUserIds', userId: string, checked: boolean) =>
     setPolicy((current) => {
       const selected = current[key].recipients[recipient] ?? [];
       const next = checked ? [...new Set([...selected, userId])] : selected.filter((id) => id !== userId);
@@ -110,6 +110,7 @@ export function TaskReminderPolicy() {
                   <input data-guide-target={key === 'creation' ? featureTargets.policyStages : undefined} type="checkbox" checked={stage.enabled} onChange={(event) => updateStage(key, { enabled: event.target.checked })} className="h-4 w-4 rounded border-slate-300 text-[#3f8bca] focus:ring-[#3f8bca]" />
                   {label}
                 </label>
+                {key === 'overdue' && <label>Repeat overdue PCAR notices every <input type="number" min="1" max="365" value={policy.pcarRepeatDays ?? 7} onChange={e => setPolicy({...policy, pcarRepeatDays: Number(e.target.value)})} /> days</label>}
                 {editableDays ? <label className="flex items-center gap-2 text-sm text-[#52627a] dark:text-slate-300">Days <input type="number" min="1" max="365" value={stage.daysBeforeDue} onChange={(event) => updateStage(key, { daysBeforeDue: Number(event.target.value) || 1 })} className="field-control h-9 w-20 px-2" /> before due</label>
                   : <span className="text-sm text-[#718198] dark:text-slate-400">{key === 'creation' ? 'Immediately' : key === 'dueDate' ? 'Due date' : 'After the due date'}</span>}
               </div>

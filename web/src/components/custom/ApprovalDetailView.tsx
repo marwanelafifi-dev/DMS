@@ -37,7 +37,8 @@ interface ApprovalDocumentDetail {
   versionNumber?: string | null;
   fileSizeBytes?: number | null;
   sha256Hash?: string | null;
-  linkedTask?: { taskId: string; title: string; status: string; assigneeName?: string | null } | null;
+  linkedTask?: { findingNumber?: string; hasLinkedRevision?: boolean; taskId: string; title: string; status: string; assigneeName?: string | null } | null;
+  canAcceptPcarRevision?: boolean;
   blocked?: boolean;
 }
 
@@ -343,7 +344,7 @@ export function ApprovalDetailView({ approvalId, documentId, users, groups, onCl
                 <div className="flex items-start gap-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-900/20 dark:text-amber-300">
                   <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
                   <div>
-                    <strong>Blocked by an open task</strong> — "{item.linkedTask.title}" is still {item.linkedTask.status}, assigned to {item.linkedTask.assigneeName ?? 'Unassigned'}. This document can't be approved until it's completed.
+                    <strong>{item.linkedTask.findingNumber ?? "Blocked by an open task"}</strong> — "{item.linkedTask.title}" is still {item.linkedTask.status}, assigned to {item.linkedTask.assigneeName ?? 'Unassigned'}. {item.canAcceptPcarRevision && item.linkedTask.hasLinkedRevision && <Button disabled={isSubmitting} onClick={() => runAction(() => apiClient.acceptPcarRevision(approvalId, documentId, item.linkedTask!.taskId, item.versionId))}>Accept linked PCAR revision</Button>}
                   </div>
                 </div>
               )}

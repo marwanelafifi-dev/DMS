@@ -34,7 +34,7 @@ export function DepartmentReadinessPanel({ users, tasks, evidence, requirements,
   const pageAccess = usePageAccess();
   const canManage = pageAccess?.canViewAdminPanel === true;
   const canViewAllDepartments = pageAccess?.canViewAllIsoReadiness === true || pageAccess?.bypassFolderPermissions === true;
-  const rollup = useMemo(() => buildDepartmentReadiness(users, tasks, evidence, requirements, standard, activeCycleId, contacts, coveredFolders), [users, tasks, evidence, requirements, standard, activeCycleId, contacts, coveredFolders]);
+  const rollup = useMemo(() => buildDepartmentReadiness(users, tasks, evidence, requirements, standard, activeCycleId, contacts, coveredFolders, canViewAllDepartments), [users, tasks, evidence, requirements, standard, activeCycleId, contacts, coveredFolders, canViewAllDepartments]);
   const term = query.trim().toLocaleLowerCase();
   const departments = rollup.departments.filter(department => !term || department.name.toLocaleLowerCase().includes(term) || department.people.some(person =>
     person.user.fullName.toLocaleLowerCase().includes(term) || person.user.email.toLocaleLowerCase().includes(term),
@@ -59,7 +59,7 @@ export function DepartmentReadinessPanel({ users, tasks, evidence, requirements,
         </div>
         {loadError ? (
           <p role="alert" className="px-5 py-6 text-sm text-[#9f3038] dark:text-red-200">Department readiness could not be loaded completely. Refresh this page to try again.</p>
-        ) : !activeCycleId ? (
+        ) : !activeCycleId && !departments.length ? (
           <p className="px-5 py-6 text-sm text-[#52627a] dark:text-slate-300">Activate a {standard} audit cycle to see department evidence and PCAR status.</p>
         ) : (
           <>
@@ -101,6 +101,7 @@ function DepartmentGroup({ department, defaultOpen, onNavigate }: { department: 
         </span>
       </summary>
       <div className="border-t border-[#e8eef5] px-5 pb-5 dark:border-white/10">
+        {department.departmentPcars.length > 0 && <WorkDetails title="Department PCARs" tasks={department.departmentPcars} route="/pcars" onNavigate={onNavigate} />}
         {department.missingWithoutOwner.length > 0 && <p className="py-3 text-xs text-[#8a5411] dark:text-amber-300">{department.missingWithoutOwner.length} process document{department.missingWithoutOwner.length === 1 ? '' : 's'} still need evidence, but no mapped responsible user can be shown for them.</p>}
         {department.people.length ? (
           <div className="overflow-x-auto">

@@ -18,10 +18,11 @@ interface AttachmentRow {
 interface TaskAttachmentsModalProps {
   taskId: string;
   taskTitle: string;
+  readOnly?: boolean;
   onClose: () => void;
 }
 
-export function TaskAttachmentsModal({ taskId, taskTitle, onClose }: TaskAttachmentsModalProps) {
+export function TaskAttachmentsModal({ taskId, taskTitle, readOnly, onClose }: TaskAttachmentsModalProps) {
   const { showSuccess, showError } = useToast();
   const [attachments, setAttachments] = useState<AttachmentRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -140,7 +141,7 @@ export function TaskAttachmentsModal({ taskId, taskTitle, onClose }: TaskAttachm
             className="hidden"
             onChange={(e) => { const file = e.target.files?.[0]; if (file) handleUpload(file); e.target.value = ''; }}
           />
-          <Button variant="secondary" onClick={() => fileInputRef.current?.click()} disabled={isUploading} leftIcon={<Upload className="h-4 w-4" />}>
+          <Button variant="secondary" onClick={() => fileInputRef.current?.click()} disabled={isUploading || readOnly} leftIcon={<Upload className="h-4 w-4" />}>
             {isUploading ? 'Uploading…' : 'Add Attachment'}
           </Button>
           <Button onClick={onClose} variant="secondary">Close</Button>

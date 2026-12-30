@@ -5,6 +5,7 @@ import { SkeletonTable } from '../ui/Skeleton';
 import { Plus, Search, CheckCircle2, Clock, AlertCircle, X, Edit2, Trash2, ChevronLeft, ChevronRight, Paperclip, Download, PencilLine, Upload, FileText, Eye, UserCog, History, Folder as FolderIcon, Bell } from 'lucide-react';
 import { apiClient, DEV_USER_ID, type TaskNotificationPreview } from '../../utils/api';
 import { useToast } from '../../hooks/useToast';
+import { useAuth } from '../../hooks/useAuth';
 import { usePageAccess } from '../../hooks/usePageAccess';
 import type { Document, Folder, Task } from '../../types';
 import { TaskAttachmentsModal } from '../custom/TaskAttachmentsModal';
@@ -15,6 +16,11 @@ import { TagSelector } from '../custom/TagSelector';
 import { ModalOverlay } from '../ui/ModalOverlay';
 
 const PAGE_SIZE = 10;
+const sources: Record<string, string> = {
+  audit: 'Audit', management_review: 'Management review', customer_complaint: 'Customer complaint',
+  supplier: 'Supplier / outsourced production', nonconforming_output: 'Nonconforming output',
+  kpi: 'KPI', risk: 'Risk', other: 'Other',
+};
 
 interface TaskForm {
   title: string;
@@ -158,9 +164,12 @@ function TaskDescription({ description, variant = 'detail' }: { description?: st
 export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   const { showSuccess, showError } = useToast();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const pageAccess = usePageAccess();
   const canManageAllTasks = pageAccess?.canManageAllTasks ?? false;
   const canDeleteTasks = pageAccess?.canDeleteTasks ?? false;
+  const canCancel = mode === 'pcar' && pageAccess?.canCancelPcars;
+  const [reason, setReason] = useState('');
   const canCreateTasks = (pageAccess?.canCreateTasks || pageAccess?.canManageAllTasks) ?? false;
   // canReassignTasks: reassign ANY task, own or not. canReassignMyTasksOnly:
   // reassign only a task this user is already the assignee/manager of — two
@@ -200,6 +209,11 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   const [priorityFilter, setPriorityFilter] = useState<string>('');
   const [findingSeverityFilter, setFindingSeverityFilter] = useState('');
   const [clauseFilter, setClauseFilter] = useState('');
+  const [sourceType, setSourceType] = useState('audit');
+  const [sourceReference, setSourceReference] = useState('');
+  const [departmentFolderId, setDepartmentFolderId] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
+  const auditRequired = sourceType === 'audit' || sourceType === 'management_review';
   const [ownerFilter, setOwnerFilter] = useState('');
   const [auditStageFilter, setAuditStageFilter] = useState('');
 
@@ -236,8 +250,9 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   const [eligibleAssignees, setEligibleAssignees] = useState<{ users: any[]; groups: Array<{ groupId: string; name: string }> } | null>(null);
 
   const [statusChangeConfirm, setStatusChangeConfirm] = useState<{ taskId?: string; newStatus?: Task['status']; taskTitle?: string }>({});
-  const [deleteConfirm, setDeleteConfirm] = useState<{ taskId?: string; taskTitle?: string }>({});
+  const [deleteConfirm, setDeleteConfirm] = useState<{ taskId?: string; taskTitle?: string; cancelling?: boolean }>({});
   const [pcarDraft, setPcarDraft] = useState<PcarDraft>({ rootCause: '', correction: '', preventiveAction: '', targetDate: '', tags: [] });
+  const [response, setResponse] = useState({similarElsewhere: '', similarWhere: '', riskUpdate: '', riskReference: '', qmsChangeNeeded: '', qmsChangeReference: ''});
   const [verificationNotes, setVerificationNotes] = useState('');
   const [effectivenessResult, setEffectivenessResult] = useState<'' | 'effective' | 'ineffective'>('');
   const [isVerifyingPcar, setIsVerifyingPcar] = useState(false);
@@ -248,7 +263,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [taskStats, setTaskStats] = useState({ total: 0, open: 0, inProgress: 0, done: 0, overdue: 0 });
+  const [taskStats, setTaskStats] = useState({ total: 0, open: 0, submitted: 0, inProgress: 0, done: 0, overdue: 0 });
   const registerRequestId = useRef(0);
 
   const loadTasks = async (targetPage = page) => {
@@ -264,13 +279,14 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         auditStage: mode === 'tasks' ? auditStageFilter || undefined : undefined,
         findingSeverity: mode === 'pcar' ? findingSeverityFilter || undefined : undefined,
         clause: mode === 'pcar' ? clauseFilter.trim() || undefined : undefined,
+        sourceType: mode === 'pcar' ? sourceFilter || undefined : undefined,
         ownerId: mode === 'pcar' ? ownerFilter || undefined : undefined,
       });
       if (requestId !== registerRequestId.current) return;
       setTasks(res.data || []);
       setTotalCount(res.totalCount ?? 0);
       setTotalPages(res.totalPages ?? 1);
-      if (res.registerStats) setTaskStats(res.registerStats);
+      if (res.registerStats) setTaskStats({ ...res.registerStats, submitted: res.registerStats.submitted ?? 0 });
     } catch (err: any) {
       if (requestId === registerRequestId.current) setLoadError(err.response?.data?.error || 'Failed to reach the API');
     } finally {
@@ -367,7 +383,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     loadTasks(page);
     return () => { registerRequestId.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, mode, searchQuery, statusFilter, priorityFilter, auditStageFilter, findingSeverityFilter, clauseFilter, ownerFilter]);
+  }, [page, mode, searchQuery, statusFilter, priorityFilter, auditStageFilter, findingSeverityFilter, clauseFilter, ownerFilter, sourceFilter]);
 
   useEffect(() => {
     loadUsers();
@@ -390,7 +406,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
       assignedToId: newTask.assignedToGroupId ? undefined : newTask.assignedTo || undefined,
       assignedToGroupId: newTask.assignedToGroupId || undefined,
       documentIds: newTask.documentIds,
-      folderIds: newTask.folderIds,
+      folderIds: isPcarForm && !newTask.folderIds.length && !newTask.documentIds.length && departmentFolderId ? [departmentFolderId] : newTask.folderIds,
       directManagerId: newTask.documentIds.length === 0 && newTask.folderIds.length === 0 && !newTask.documentId && !newTask.folderId
         ? newTask.directManagerId || undefined
         : undefined,
@@ -400,7 +416,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
       if (!cancelled) setTaskReminderPreview(null);
     });
     return () => { cancelled = true; };
-  }, [showAddForm, newTask.assignedTo, newTask.assignedToGroupId, newTask.documentIds, newTask.folderIds, newTask.documentId, newTask.folderId, newTask.directManagerId]);
+  }, [showAddForm, departmentFolderId, isPcarForm, newTask.assignedTo, newTask.assignedToGroupId, newTask.documentIds, newTask.folderIds, newTask.documentId, newTask.folderId, newTask.directManagerId]);
 
   const currentPage = Math.min(page, totalPages);
   const hasRegisterFilters = Boolean(searchQuery.trim() || statusFilter || priorityFilter
@@ -464,7 +480,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   // task from before the real QA queue existed could also get stuck in
   // 'in_progress' forever with no reviewer ever seeing it — that's a data
   // issue to repair directly, not something this check should paper over.)
-  const pcarAlreadySubmitted = !!focusedIsPcar && (focusedPcar?.status === 'submitted' || focusedPcar?.status === 'done');
+  const pcarAlreadySubmitted = !!focusedIsPcar && (focusedPcar?.status === 'submitted' || focusedPcar?.status === 'done' || focusedPcar?.status === 'cancelled');
   const workflowCorrectionCompleted = isWorkflowCorrection && (focusedPcar.status === 'completed' || focusedPcar.status === 'done');
   const workflowStageLabel: Record<string, string> = {
     qa_review: 'QA Review (Stage 1)',
@@ -696,6 +712,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   // they've cleared the gate below, opens the same metadata-collecting Upload
   // New Version modal the Document Library uses (version label, description,
   // tags, category, department) instead of a silent raw-bytes upload.
+  const [otherRevisionDocument, setOtherRevisionDocument] = useState<{documentId: string; fileName?: string} | null>(null);
   const [pendingLinkedDocFile, setPendingLinkedDocFile] = useState<File | null>(null);
 
   const handleRequestUploadUpdatedLinkedDocument = () => {
@@ -709,16 +726,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     // correction/preventive/target-date documentation to be filled in
     // first, same bar as the self-filed "Submit for approval" path, so a
     // correction can't reach the reviewer with none of that filled in.
-    if (isApprovalLinked) {
-      if (pcarDraft.rootCause.trim().length < 20) {
-        showError('Fill in the Root Cause Analysis (at least 20 characters) before uploading the corrected file');
-        return;
-      }
-      if (!pcarDraft.correction.trim() || !pcarDraft.preventiveAction.trim() || !pcarDraft.targetDate) {
-        showError('Complete the immediate correction, preventive action, and target closure date before uploading the corrected file');
-        return;
-      }
-    }
+    setOtherRevisionDocument(null);
     linkedDocFileInputRef.current?.click();
   };
 
@@ -726,24 +734,15 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   // its metadata — mirrors what the old direct-upload handler did once the
   // upload itself succeeded.
   const handleLinkedDocumentVersionUploaded = async () => {
-    if (!linkedDocument || !focusedPcar) return;
+    if (!focusedPcar) return;
     loadDocuments();
 
     // If this task came from a QA/Manager correction request, persist the
     // documentation fields validated above, then send the approval batch
     // back to that reviewer's queue. Tasks created the regular way (not
     // tied to an approval) simply skip this.
-    if (isApprovalLinked || isWorkflowCorrection) {
+    if (isWorkflowCorrection) {
       try {
-        if (isApprovalLinked) {
-          await apiClient.updateTask(focusedPcar.taskId, {
-            rcaText: pcarDraft.rootCause.trim(),
-            correctionText: pcarDraft.correction.trim(),
-            preventiveActions: pcarDraft.preventiveAction.trim(),
-            dueDate: pcarDraft.targetDate,
-            tags: pcarDraft.tags,
-          });
-        }
       } catch {
         // non-fatal — Save Documentation can retry this afterwards
       }
@@ -763,11 +762,16 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
       }
     }
 
-    showSuccess(`Uploaded the updated file for "${linkedDocument.fileName}".`);
+    showSuccess(`Uploaded the updated file for "${otherRevisionDocument?.fileName ?? linkedDocument?.fileName ?? 'document'}".`);
   };
 
   useEffect(() => {
     if (!focusedPcar) return;
+    setResponse({
+      similarElsewhere: focusedPcar.similarElsewhere?.toString() ?? '', similarWhere: focusedPcar.similarWhere ?? '',
+      riskUpdate: focusedPcar.riskUpdate ?? '', riskReference: focusedPcar.riskReference ?? '',
+      qmsChangeNeeded: focusedPcar.qmsChangeNeeded?.toString() ?? '', qmsChangeReference: focusedPcar.qmsChangeReference ?? '',
+    });
     setPcarDraft({
       rootCause: focusedPcar.rcaText || '',
       correction: focusedPcar.correctionText || '',
@@ -792,7 +796,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   // flow only makes sense for a genuinely self-filed PCAR with no approval
   // behind it. RCA/Correction/Preventive fields stay editable as optional
   // documentation either way, saved via the plain update endpoint instead.
-  const isApprovalLinked = focusedIsPcar && !!focusedPcar?.approvalId;
+
 
   // Per explicit request, any self-filed PCAR with a linked document at all
   // (not only one spawned by a real Approvals rejection) must have
@@ -828,6 +832,13 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
       showError('Complete the corrective action, preventive action, and target date');
       return;
     }
+    if (!response.similarElsewhere || !response.riskUpdate || !response.qmsChangeNeeded
+        || (response.similarElsewhere === 'true' && !response.similarWhere.trim())
+        || (response.riskUpdate === 'updated' && !response.riskReference.trim())
+        || (response.qmsChangeNeeded === 'true' && !response.qmsChangeReference.trim())) {
+      showError('Complete all three response decisions and their applicable references');
+      return;
+    }
     if (!hasPcarEvidence) {
       showError('Attach at least one evidence item before submitting this PCAR for verification');
       return;
@@ -839,6 +850,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         correction: pcarDraft.correction.trim(),
         preventiveActions: pcarDraft.preventiveAction.trim(),
         targetDate: pcarDraft.targetDate,
+        response: { ...response, similarElsewhere: response.similarElsewhere ? response.similarElsewhere === "true" : null, qmsChangeNeeded: response.qmsChangeNeeded ? response.qmsChangeNeeded === "true" : null },
         tags: pcarDraft.tags,
       });
       if (!res.success) {
@@ -931,6 +943,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   // decision happens here, so this just saves the fields without touching
   // status. The task itself closes automatically when the document is
   // finally released.
+
   const handleSaveDocumentation = async () => {
     if (!focusedPcar) return;
     try {
@@ -981,6 +994,19 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
     }
   };
 
+  const exportPcars = async (format: 'xlsx' | 'pdf') => {
+    try {
+      const file = await apiClient.exportPcars(format, { search: searchQuery, status: statusFilter, priority: priorityFilter,
+        findingSeverity: findingSeverityFilter, clause: clauseFilter, ownerId: ownerFilter || undefined, sourceType: sourceFilter });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'PCAR-register.' + format;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { showError('Could not export the PCAR register'); }
+  };
+
   const handleCreateTask = async () => {
     if (!newTask.title.trim()) {
       showError('Task title is required');
@@ -990,13 +1016,15 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
       showError('Due date is required');
       return;
     }
-    if (isPcarForm && newTask.documentIds.length === 0 && newTask.folderIds.length === 0) {
+    if (isPcarForm && auditRequired && newTask.documentIds.length === 0 && newTask.folderIds.length === 0) {
       showError('Link the PCAR to at least one released file or folder');
       return;
     }
     const isUnlinkedNormalTask = !isPcarForm
       && newTask.documentIds.length === 0 && newTask.folderIds.length === 0
       && !newTask.documentId && !newTask.folderId;
+    if (isPcarForm && auditRequired && !newTask.auditRecordId) { showError('Select the source audit record'); return; }
+    if (isPcarForm && !newTask.documentIds.length && !newTask.folderIds.length && !departmentFolderId) { showError('Select a department'); return; }
     if (isPcarForm && !newTask.findingSeverity) {
       showError('Select the audit finding severity');
       return;
@@ -1032,7 +1060,10 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         auditDate: isPcarForm ? newTask.auditDate || undefined : undefined,
         auditStandard: isPcarForm ? newTask.auditStandard || undefined : undefined,
         auditCycleId: isPcarForm ? newTask.auditCycleId || undefined : undefined,
-        auditRecordId: isPcarForm ? newTask.auditRecordId || undefined : undefined,
+        sourceType: isPcarForm ? sourceType : undefined,
+        sourceReference: isPcarForm ? sourceReference : undefined,
+        departmentFolderId: isPcarForm && !newTask.documentIds.length && !newTask.folderIds.length ? departmentFolderId : undefined,
+        auditRecordId: isPcarForm && auditRequired ? newTask.auditRecordId || undefined : undefined,
       };
       const res = isPcarForm ? await apiClient.createPcar(payload) : await apiClient.createTask(payload);
 
@@ -1130,7 +1161,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
       const canManageThisTask = canManageAllTasks || !!editingTask?.canManage;
       if (canManageThisTask) {
         payload.title = editData.title;
-        payload.description = editData.description;
+        if (editData.description !== editingTask?.description) payload.description = editData.description;
         payload.dueDate = editData.dueDate;
         payload.riskSeverity = editData.priority;
         payload.taskType = editData.taskType;
@@ -1155,12 +1186,12 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
 
   const handleDeleteTask = async (taskId: string) => {
     try {
-      const res = await apiClient.deleteTask(taskId);
+      const res = deleteConfirm.cancelling ? await apiClient.cancelPcar(taskId, reason.trim()) : await apiClient.deleteTask(taskId, mode === "pcar" ? reason.trim() : undefined);
       if (!res.success) {
         showError(res.error || 'Failed to delete task');
         return;
       }
-      showSuccess('Task deleted');
+      showSuccess(deleteConfirm.cancelling ? 'PCAR cancelled' : 'Record deleted');
       setDeleteConfirm({});
       loadTasks();
     } catch (err: any) {
@@ -1189,7 +1220,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
   };
 
   const isOverdue = (dueDate: string, status: Task['status']) => {
-    return status !== 'done' && new Date(dueDate) < new Date();
+    return !['done','completed','cancelled'].includes(status) && Boolean(dueDate) && dueDate.slice(0, 10) < new Date().toISOString().slice(0, 10);
   };
 
   return (
@@ -1201,7 +1232,8 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         </div>
         {canCreateTasks && (
           <div className="flex flex-wrap gap-2">
-            {mode === 'pcar' && canRaisePcar && <Button variant="primary" size="md" onClick={() => { setIsPcarForm(true); setNewTask((task) => ({ ...task, taskType: 'pcar' })); setShowAddForm(true); }}>
+            {mode === 'pcar' && <><Button variant="secondary" onClick={() => exportPcars('xlsx')}>Export Excel</Button><Button variant="secondary" onClick={() => exportPcars('pdf')}>Export PDF</Button></>}
+            {mode === 'pcar' && canRaisePcar && <Button variant="primary" size="md" onClick={() => { setIsPcarForm(true); setSourceType("audit"); setSourceReference(""); setDepartmentFolderId(""); setNewTask((task) => ({ ...task, taskType: 'pcar' })); setShowAddForm(true); }}>
               <Plus className="w-4 h-4 mr-2 inline" /> Raise PCAR
             </Button>}
             {mode === 'tasks' && <>
@@ -1257,6 +1289,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
           </CardBody>
         </Card>
 
+        {mode === "pcar" && <Card><CardBody><p>Submitted</p><strong>{taskStats.submitted}</strong></CardBody></Card>}
         <Card className="bg-white dark:bg-navy-950 border-l-4 border-l-yellow-500">
           <CardBody className="flex items-center justify-between">
             <div>
@@ -1342,6 +1375,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                   <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#718198] dark:text-slate-400">Tags</p>
                   <TagSelector value={pcarDraft.tags} onChange={(tags) => setPcarDraft({ ...pcarDraft, tags })} disabled={!focusedTaskCanManage || pcarAlreadySubmitted} />
                 </div>}
+                {focusedIsPcar && <div className="mt-3 text-sm"><p>Source: {sources[focusedPcar.sourceType ?? ''] ?? 'Legacy'}</p>{focusedPcar.sourceReference && <p>Source reference: {focusedPcar.sourceReference}</p>}{focusedPcar.departmentFolderId && <p>Department: {focusedPcar.departmentFolderName ?? getFolderPath(focusedPcar.departmentFolderId)}</p>}</div>}
                 {focusedIsPcar && focusedPcar.status === 'open' && focusedPcar.qaReviewNotes && (
                   <p className="mt-3 rounded-[4px] bg-[#fde1e2] px-3 py-2 text-xs text-[#c73c44] dark:bg-red-500/10 dark:text-red-300">
                     <strong>Sent back for revision:</strong> {focusedPcar.qaReviewNotes}
@@ -1368,6 +1402,18 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                         {document.originalDocumentId && <span className="shrink-0 font-mono text-xs text-[#718198] dark:text-slate-400">{document.originalDocumentId}</span>}
                         {document.status && <span className="shrink-0 text-xs capitalize text-[#718198] dark:text-slate-400">{document.status}</span>}
                       </button>
+                      {focusedIsPcar && focusedPcar.status === 'open' && focusedTaskCanManage && document.documentId !== focusedPcar.documentId && (
+                        <label className="cursor-pointer text-xs text-blue-700">Upload updated file
+                          <input type="file" className="sr-only" onChange={event => {
+                            const file = event.target.files?.[0];
+                            if (file) {
+                              setOtherRevisionDocument({ documentId: document.documentId, fileName: document.fileName || document.title });
+                              setPendingLinkedDocFile(file);
+                            }
+                            event.target.value = '';
+                          }} />
+                        </label>
+                      )}
                       {!focusedIsPcar && focusedTaskCanManage && !['completed', 'done'].includes(focusedPcar.status) && <button type="button" disabled={changingDocumentLink} onClick={() => void changeDocumentLink(document.documentId, false)} className="text-xs text-red-600 hover:underline disabled:opacity-50" aria-label={`Remove ${document.fileName || document.title} from task`}>Remove</button>}
                       </div>
                     ))}
@@ -1445,7 +1491,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                         className="hidden"
                         onChange={(e) => { const file = e.target.files?.[0]; if (file) handleUploadFocusedAttachment(file); e.target.value = ''; }}
                       />
-                      <Button variant="secondary" size="sm" onClick={() => attachmentInputRef.current?.click()} disabled={!focusedTaskCanManage || isUploadingAttachment} leftIcon={<Paperclip className="h-3.5 w-3.5" />}>
+                      <Button variant="secondary" size="sm" onClick={() => attachmentInputRef.current?.click()} disabled={!focusedTaskCanManage || pcarAlreadySubmitted || isUploadingAttachment} leftIcon={<Paperclip className="h-3.5 w-3.5" />}>
                         {isUploadingAttachment ? 'Uploading…' : 'Add Evidence'}
                       </Button>
                     </div>
@@ -1472,7 +1518,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 </CardBody>
               </Card>
             )}
-            {!focusedIsPcar && (
+            {(!focusedIsPcar || !focusedPcar.documentId) && (
               <Card>
                 <CardBody className="p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1481,7 +1527,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                       <p className="mt-1 text-xs text-[#718198] dark:text-slate-400">{focusedTaskRequiresEvidence ? 'At least one attachment is required before completing this task.' : 'Optional supporting files for this task.'}</p>
                     </div>
                     <input ref={attachmentInputRef} type="file" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) handleUploadFocusedAttachment(file); e.target.value = ''; }} />
-                    <Button variant="secondary" size="sm" onClick={() => attachmentInputRef.current?.click()} disabled={!focusedTaskCanManage || isUploadingAttachment} leftIcon={<Paperclip className="h-3.5 w-3.5" />}>{isUploadingAttachment ? 'Uploading…' : 'Add attachment'}</Button>
+                    <Button variant="secondary" size="sm" onClick={() => attachmentInputRef.current?.click()} disabled={!focusedTaskCanManage || pcarAlreadySubmitted || isUploadingAttachment} leftIcon={<Paperclip className="h-3.5 w-3.5" />}>{isUploadingAttachment ? 'Uploading…' : 'Add attachment'}</Button>
                   </div>
                   {focusedAttachments.length === 0 ? <p className="mt-3 text-sm text-[#94a3b8] dark:text-slate-400">No attachments added.</p> : (
                     <div className="mt-3 space-y-2">
@@ -1507,8 +1553,16 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
             {focusedIsPcar && <Card>
               <CardBody className="space-y-4 p-5">
                 <h2 className="section-heading">Corrective &amp; Preventive Action</h2>
-                <label className="block text-sm text-[#52627a] dark:text-slate-300">Immediate correction <span className="text-[#e24c53]">*</span><input disabled={!focusedTaskCanManage || pcarAlreadySubmitted} className="field-control mt-2 h-10 w-full disabled:cursor-not-allowed disabled:opacity-60" placeholder="Quarantine affected item, reassign tasks..." value={pcarDraft.correction} onChange={(event) => setPcarDraft({ ...pcarDraft, correction: event.target.value })} /></label>
-                <label className="block text-sm text-[#52627a] dark:text-slate-300">Preventive action <span className="text-[#e24c53]">*</span><input disabled={!focusedTaskCanManage || pcarAlreadySubmitted} className="field-control mt-2 h-10 w-full disabled:cursor-not-allowed disabled:opacity-60" placeholder="Update procedure, add secondary verification..." value={pcarDraft.preventiveAction} onChange={(event) => setPcarDraft({ ...pcarDraft, preventiveAction: event.target.value })} /></label>
+                <label className="block text-sm text-[#52627a] dark:text-slate-300">Immediate correction and consequences <span className="text-[#e24c53]">*</span><input disabled={!focusedTaskCanManage || pcarAlreadySubmitted} className="field-control mt-2 h-10 w-full disabled:cursor-not-allowed disabled:opacity-60" placeholder="Quarantine affected item, reassign tasks..." value={pcarDraft.correction} onChange={(event) => setPcarDraft({ ...pcarDraft, correction: event.target.value })} /></label>
+                <label className="block text-sm text-[#52627a] dark:text-slate-300">Corrective / preventive action <span className="text-[#e24c53]">*</span><input disabled={!focusedTaskCanManage || pcarAlreadySubmitted} className="field-control mt-2 h-10 w-full disabled:cursor-not-allowed disabled:opacity-60" placeholder="Update procedure, add secondary verification..." value={pcarDraft.preventiveAction} onChange={(event) => setPcarDraft({ ...pcarDraft, preventiveAction: event.target.value })} /></label>
+                {([
+                  ['similarElsewhere', 'Similar nonconformities elsewhere', 'similarWhere', 'Where', 'true'],
+                  ['riskUpdate', 'Risk and Opportunity Register update', 'riskReference', 'Register reference', 'updated'],
+                  ['qmsChangeNeeded', 'QMS change needed', 'qmsChangeReference', 'Linked document or change request reference', 'true'],
+                ] as const).map(([field, label, detail, detailLabel, trigger]) => <fieldset key={field} disabled={!focusedTaskCanManage || pcarAlreadySubmitted}>
+                  <label>{label} *<select className="field-control" value={response[field]} onChange={e => setResponse({...response, [field]: e.target.value})}><option value="">Select decision</option>{(field === 'riskUpdate' ? [['updated','Updated'],['not_needed','Not needed']] : [['true','Yes'],['false','No']]).map(([value,text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+                  {response[field] === trigger && <label>{detailLabel} *<input className="field-control" value={response[detail]} onChange={e => setResponse({...response, [detail]: e.target.value})} /></label>}
+                </fieldset>)}
                 <label className="block text-sm text-[#52627a] dark:text-slate-300">Target closure date <span className="text-[#e24c53]">*</span><input disabled={!focusedTaskCanManage || pcarAlreadySubmitted} type="date" className="field-control mt-2 h-10 w-full disabled:cursor-not-allowed disabled:opacity-60" value={pcarDraft.targetDate} onChange={(event) => setPcarDraft({ ...pcarDraft, targetDate: event.target.value })} /></label>
               </CardBody>
             </Card>}
@@ -1516,31 +1570,11 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
 
           <div className="space-y-4">
             <div className="flex justify-end"><span className={`rounded-[5px] px-3 py-2 text-sm font-semibold ${focusedPcar.priority === 'critical' ? 'bg-[#fde1e2] text-[#c73c44] dark:bg-red-500/15 dark:text-red-300' : 'bg-[#fff1c9] text-[#b96a08] dark:bg-amber-500/15 dark:text-amber-300'}`}>{focusedIsPcar ? 'Severity' : 'Priority'}: {focusedPcar.priority}</span></div>
-            {focusedIsPcar && (isApprovalLinked ? (
+            {focusedIsPcar && (
               <>
                 <Card>
                   <CardBody className="p-5">
-                    <h2 className="section-heading">Approvals</h2>
-                    <div className="mt-4 flex items-center gap-2 text-sm text-[#52627a] dark:text-slate-300">
-                      <span className={`h-2.5 w-2.5 rounded-full ${focusedPcar.status === 'done' ? 'bg-[#3aa66a]' : 'bg-[#efb514]'}`} />
-                      {focusedPcar.status === 'done' ? 'Closed — document was released' : 'Tracked via the linked document’s own QA/Manager review'}
-                    </div>
-                    <p className="mt-3 text-xs text-[#94a3b8] dark:text-slate-400">
-                      This corrective action was raised from a real rejection in Approvals — it isn't a separate approval. It closes automatically once that document reaches Final Release.
-                    </p>
-                  </CardBody>
-                </Card>
-                <Button className="w-full" variant="secondary" onClick={handleSaveDocumentation} disabled={!focusedTaskCanManage || pcarAlreadySubmitted}>
-                  Save Documentation
-                </Button>
-                {pcarAlreadySubmitted && (
-                  <p className="text-center text-xs text-[#3f8bca] dark:text-sky-300">This task is closed — documentation is read-only.</p>
-                )}
-              </>
-            ) : (
-              <>
-                <Card>
-                  <CardBody className="p-5">
+                    {focusedPcar.approvalId && focusedPcar.status === 'open' && <Button variant="secondary" disabled={!focusedTaskCanManage} onClick={handleSaveDocumentation}>Save Documentation</Button>}
                     <h2 className="section-heading">PCAR Status</h2>
                     <div className="mt-4 flex items-center gap-2 text-sm text-[#52627a] dark:text-slate-300">
                       <span className={`h-2.5 w-2.5 rounded-full ${
@@ -1548,7 +1582,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                           : focusedPcar.status === 'submitted' ? 'bg-[#efb514]'
                           : 'bg-[#cbd5e3]'
                       }`} />
-                      {focusedPcar.status === 'done'
+                      {focusedPcar.status === 'cancelled' ? 'Cancelled: ' + (focusedPcar.cancelReason ?? '') : focusedPcar.status === 'done'
                         ? 'Approved and closed'
                         : focusedPcar.status === 'submitted'
                           ? 'Submitted — awaiting Quality/Auditor verification'
@@ -1556,9 +1590,9 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                             ? 'Sent back for revision'
                             : 'Not yet submitted'}
                     </div>
-                    {(focusedPcar.status === 'submitted' || focusedPcar.status === 'done') && focusedPcar.updatedAt && (
+                    {(focusedPcar.status === 'submitted' || focusedPcar.status === 'done') && focusedPcar.submittedAt && (
                       <p className="mt-2 text-xs text-[#94a3b8] dark:text-slate-400">
-                        Submitted on {new Date(focusedPcar.updatedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        Submitted on {new Date(focusedPcar.submittedAt!).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
                       </p>
                     )}
                     {focusedPcar.effectivenessResult && (
@@ -1586,9 +1620,9 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 >
                   {focusedPcar.taskType !== 'pcar'
                     ? (pcarAlreadySubmitted ? 'Completed' : 'Complete task')
-                    : (focusedPcar.status === 'done' ? 'Closed' : pcarAlreadySubmitted ? 'Submitted for verification' : 'Submit evidence for verification')}
+                    : (focusedPcar.status === 'cancelled' ? 'Cancelled' : focusedPcar.status === 'done' ? 'Closed' : pcarAlreadySubmitted ? 'Submitted for verification' : 'Submit evidence for verification')}
                 </Button>
-                {pcarAlreadySubmitted ? (
+                {focusedPcar.status === 'cancelled' ? null : pcarAlreadySubmitted ? (
                   <p className="text-center text-xs text-[#3f8bca] dark:text-sky-300">
                     {focusedPcar.status === 'done'
                       ? 'This PCAR has been approved and closed.'
@@ -1597,7 +1631,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 ) : !hasPcarEvidence && focusedTaskCanManage && (
                   <p className="text-center text-xs text-[#b96a08] dark:text-amber-300">Add at least one attachment in Evidence before submitting.</p>
                 )}
-                {focusedPcar.status === 'submitted' && canVerifyPcar && (
+                {focusedPcar.status === 'submitted' && canVerifyPcar && !focusedPcarIsMine && !focusedPcar.assignedToGroupMemberIds?.includes(DEV_USER_ID) && focusedPcar.submittedById && focusedPcar.submittedById !== DEV_USER_ID && (
                   <Card>
                     <CardBody className="space-y-3 p-5">
                       <div>
@@ -1624,7 +1658,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                   </Card>
                 )}
               </>
-            ))}
+            )}
             {!focusedIsPcar && (
               <>
                 <Card>
@@ -1678,6 +1712,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
           <option value="in_progress">In Progress</option>
           <option value="submitted">Submitted for approval</option>
           <option value="done">Completed</option>
+          {mode === "pcar" && <option value="cancelled">Cancelled</option>}
         </select>
 
         <select
@@ -1693,6 +1728,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
           <option value="critical">Critical</option>
         </select>
         {mode === 'pcar' && <>
+          <select className="field-control" aria-label="Filter by source" value={sourceFilter} onChange={e => {setSourceFilter(e.target.value); setPage(1);}}><option value="">All sources</option>{Object.entries(sources).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select>
           <select className="field-control h-10 w-full px-4 md:w-auto" aria-label="Filter PCAR records by finding severity" value={findingSeverityFilter} onChange={(event) => { setFindingSeverityFilter(event.target.value); setPage(1); }}>
             <option value="">All severities</option>
             <option value="observation">Observation</option>
@@ -1734,12 +1770,13 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 <tr>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">{mode === 'pcar' ? 'Finding / PCAR No.' : 'Task / Task No.'}</th>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Submitted By</th>
+                  {mode === 'pcar' && <th>Source</th>}
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Assigned To</th>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Status</th>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Priority</th>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Due Date</th>
                   <th className="px-6 py-3 text-left text-sm font-semibold text-navy-900 dark:text-white">Action</th>
-                  {(canManageAllTasks || canDeleteTasks || canReassignTasks || tasks.some((task) => task.canManage)) && (
+                  {(canCancel || canManageAllTasks || canDeleteTasks || canReassignTasks || tasks.some((task) => task.canManage)) && (
                     <th className="px-6 py-3 text-center text-sm font-semibold text-navy-900 dark:text-white">Actions</th>
                   )}
                 </tr>
@@ -1747,7 +1784,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
               <tbody>
                 {tasks.length === 0 ? (
                   <tr>
-                    <td colSpan={(canManageAllTasks || canDeleteTasks || canReassignTasks || tasks.some((task) => task.canManage)) ? 8 : 7} className="px-6 py-8 text-center text-gray-500 dark:text-gray-400">
+                    <td colSpan={(canCancel || canManageAllTasks || canDeleteTasks || canReassignTasks || tasks.some((task) => task.canManage)) ? 8 : 7} className="px-6 py-8 text-center text-gray-500 dark:text-gray-400">
                       No tasks found
                     </td>
                   </tr>
@@ -1792,7 +1829,8 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                           {getSubmittedByName(task) ?? '—'}{task.assignedBy === DEV_USER_ID ? ' (you)' : ''}
                         </span>
                       </td>
-                      <td className="px-6 py-4">
+                      {mode === 'pcar' && <td>{sources[task.sourceType ?? ''] ?? 'Legacy'}</td>}
+                      <td>
                         {editingId === task.taskId && (task.canManage || canReassignTasks || (canReassignMyTasksOnly && isTaskMine(task))) ? (
                           <select
                             value={editData.assignedToGroupId ? `group:${editData.assignedToGroupId}` : `user:${editData.assignedTo}`}
@@ -1864,7 +1902,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                         )}
                       </td>
                       <td className="px-6 py-4">
-                        {editingId === task.taskId && (canManageAllTasks || task.canManage) ? (
+                        {editingId === task.taskId && task.taskType !== 'pcar' && (canManageAllTasks || task.canManage) ? (
                           <select
                             value={editData.taskType || task.taskType}
                             onChange={(e) => setEditData({ ...editData, taskType: e.target.value as any })}
@@ -1881,10 +1919,11 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                           <span className="text-sm text-gray-600 dark:text-gray-400">{TASK_ACTION_LABELS[task.taskType] ?? task.taskType.replace('_', ' ')}</span>
                         )}
                       </td>
-                      {(canManageAllTasks || canDeleteTasks || canReassignTasks || canReassignMyTasksOnly || task.canManage) && (
+                      {(canCancel || canManageAllTasks || canDeleteTasks || canReassignTasks || canReassignMyTasksOnly || task.canManage) && (
                       <td className="px-6 py-4" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-2">
-                          {editingId === task.taskId ? (
+                          {canCancel && ['open','submitted','in_progress'].includes(task.status) && <Button size="sm" variant="secondary" onClick={() => { setReason(''); setDeleteConfirm({taskId: task.taskId, taskTitle: task.title, cancelling: true}); }}>Cancel PCAR</Button>}
+                           {editingId === task.taskId ? (
                             <>
                               <Button
                                 variant="secondary"
@@ -1905,7 +1944,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                             </>
                           ) : canManageAllTasks || task.canManage ? (
                             <>
-                              {task.taskType !== 'pcar' && task.status !== 'done' && task.status !== 'completed' && (
+                              {task.taskType !== 'pcar' && task.status !== 'done' && task.status !== 'completed' && task.status !== 'cancelled' && (
                                 <button
                                   onClick={() => setStatusChangeConfirm({ taskId: task.taskId, newStatus: 'done', taskTitle: task.title })}
                                   className="p-2 hover:bg-gray-200 dark:hover:bg-navy-700 rounded transition-colors text-gray-600 dark:text-gray-300"
@@ -1921,9 +1960,9 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                               >
                                 <Edit2 className="w-4 h-4" />
                               </button>
-                              {canDeleteTasks && task.status === 'open' ? (
+                              {(mode === 'pcar' ? user?.role === 'Full Access' && !task.submittedAt && !task.qaReviewedAt : canDeleteTasks) && task.status === 'open' ? (
                                 <button
-                                  onClick={() => setDeleteConfirm({ taskId: task.taskId, taskTitle: task.title })}
+                                  onClick={() => { setReason(''); setDeleteConfirm({ taskId: task.taskId, taskTitle: task.title }); }}
                                   className="p-2 hover:bg-red-100 dark:hover:bg-red-900/30 rounded transition-colors text-red-600"
                                   title="Delete"
                                 >
@@ -2046,19 +2085,22 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                     <option value="">Select severity…</option><option value="observation">Observation</option><option value="minor_ncr">Minor NCR</option><option value="major_ncr">Major NCR</option>
                   </select>
                 </div>
-                <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit record *</label><select value={newTask.auditRecordId} onChange={(event) => { const audit = auditRecords.find(record => record.auditRecordId === event.target.value); setNewTask({ ...newTask, auditRecordId: event.target.value, auditStandard: audit?.standard ?? '', auditCycleId: audit?.auditCycleId ?? '', auditReference: audit?.title ?? '', auditDate: audit?.auditDate ? String(audit.auditDate).slice(0, 10) : '' }); }} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white"><option value="">Select the audit that raised this finding</option>{auditRecords.filter(audit => audit.status !== 'cancelled').map(audit => <option key={audit.auditRecordId} value={audit.auditRecordId}>{audit.standard} · {audit.auditDate} · {audit.title}</option>)}</select><p className="mt-1 text-xs text-[#718198]">The ISO standard, cycle, audit date, and audit reference are taken from this record.</p></div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">ISO standard</label><select value={newTask.auditStandard} onChange={(event) => setNewTask({ ...newTask, auditStandard: event.target.value as TaskForm['auditStandard'], auditCycleId: '' })} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white"><option value="">Not assigned</option><option value="ISO 9001:2015">ISO 9001:2015</option><option value="ISO 27001:2022">ISO 27001:2022</option></select></div><div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit cycle</label><select disabled={!newTask.auditStandard} value={newTask.auditCycleId} onChange={(event) => setNewTask({ ...newTask, auditCycleId: event.target.value })} className="w-full px-3 py-2 border border-gray-200 disabled:cursor-not-allowed disabled:opacity-60 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white"><option value="">Not assigned</option>{auditCycles.filter(c => c.standard === newTask.auditStandard).map(c => <option key={c.auditCycleId} value={c.auditCycleId}>{c.name}{c.status === 'active' ? ' — Active' : ''}</option>)}</select></div></div>
+                <label>Source *<select className="field-control" value={sourceType} onChange={e => { setSourceType(e.target.value); setNewTask({ ...newTask, auditRecordId: '', auditReference: '', auditDate: '', auditCycleId: '', auditStandard: '' }); }}>{Object.entries(sources).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+                <label>Source reference<input className="field-control" value={sourceReference} onChange={e => setSourceReference(e.target.value)} /></label>
+                {!auditRequired && !newTask.documentIds.length && !newTask.folderIds.length && <label>Department *<select className="field-control" value={departmentFolderId} onChange={e => setDepartmentFolderId(e.target.value)}><option value="">Select department</option>{folders.filter(f => /^Corporate\/QMS\/Procedures\/[^/]+$/i.test(getFolderPath(f.folderId).replace(/\s*\/\s*/g, '/'))).map(f => <option key={f.folderId} value={f.folderId}>{f.name}</option>)}</select></label>}
+                {auditRequired && <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit record *</label><select value={newTask.auditRecordId} onChange={(event) => { const audit = auditRecords.find(record => record.auditRecordId === event.target.value); setNewTask({ ...newTask, auditRecordId: event.target.value, auditStandard: audit?.standard ?? '', auditCycleId: audit?.auditCycleId ?? '', auditReference: audit?.title ?? '', auditDate: audit?.auditDate ? String(audit.auditDate).slice(0, 10) : '' }); }} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white"><option value="">Select the audit that raised this finding</option>{auditRecords.filter(audit => audit.status !== 'cancelled' && (sourceType !== 'management_review' || audit.auditType === 'management_review')).map(audit => <option key={audit.auditRecordId} value={audit.auditRecordId}>{audit.standard} · {audit.auditDate} · {audit.title}</option>)}</select><p className="mt-1 text-xs text-[#718198]">The ISO standard, cycle, audit date, and audit reference are taken from this record.</p></div>}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">ISO standard</label><select disabled={auditRequired} value={newTask.auditStandard} onChange={(event) => setNewTask({ ...newTask, auditStandard: event.target.value as TaskForm['auditStandard'], auditCycleId: '' })} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white"><option value="">Not assigned</option><option value="ISO 9001:2015">ISO 9001:2015</option><option value="ISO 27001:2022">ISO 27001:2022</option></select></div><div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit cycle</label><select disabled={auditRequired || !newTask.auditStandard} value={newTask.auditCycleId} onChange={(event) => setNewTask({ ...newTask, auditCycleId: event.target.value })} className="w-full px-3 py-2 border border-gray-200 disabled:cursor-not-allowed disabled:opacity-60 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white"><option value="">Not assigned</option>{auditCycles.filter(c => c.standard === newTask.auditStandard).map(c => <option key={c.auditCycleId} value={c.auditCycleId}>{c.name}{c.status === 'active' ? ' — Active' : ''}</option>)}</select></div></div>
                 <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Clause / Standard Reference</label><input value={newTask.standardClause} onChange={(event) => setNewTask({ ...newTask, standardClause: event.target.value })} placeholder="e.g., ISO 9001:2015 — 7.5.3" className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white" /></div>
-                <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit reference</label><input value={newTask.auditReference} onChange={(event) => setNewTask({ ...newTask, auditReference: event.target.value })} placeholder="e.g., ISO 9001 Internal Audit 2027" className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white" /></div>
-                <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit date</label><input type="date" value={newTask.auditDate} onChange={(event) => setNewTask({ ...newTask, auditDate: event.target.value })} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white" /></div>
+                {auditRequired && <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit reference</label><input readOnly value={newTask.auditReference} onChange={(event) => setNewTask({ ...newTask, auditReference: event.target.value })} placeholder="e.g., ISO 9001 Internal Audit 2027" className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white" /></div>}
+                {auditRequired && <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Audit date</label><input readOnly type="date" value={newTask.auditDate} onChange={(event) => setNewTask({ ...newTask, auditDate: event.target.value })} className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white" /></div>}
                 <div><label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Auditor Notes</label><textarea value={newTask.auditorNotes} onChange={(event) => setNewTask({ ...newTask, auditorNotes: event.target.value })} rows={3} placeholder="Objective evidence and audit observations…" className="w-full px-3 py-2 border border-gray-200 dark:border-navy-700 rounded-lg bg-white dark:bg-navy-900 text-navy-900 dark:text-white" /></div>
               </>}
 
-              {isPcarForm && <p className="rounded-[4px] bg-[#eef4fb] px-3 py-2 text-xs text-[#2f6f9f] dark:bg-blue-500/10 dark:text-blue-200">Link this finding to one or more released files, folders, or both. At least one item is required.</p>}
+              {isPcarForm && <p className="rounded-[4px] bg-[#eef4fb] px-3 py-2 text-xs text-[#2f6f9f] dark:bg-blue-500/10 dark:text-blue-200">{auditRequired ? 'Link at least one released file or folder.' : 'Link a released file or folder, or select the department responsible for this finding.'}</p>}
               {!isPcarForm && <p className="rounded-[4px] bg-[#eef4fb] px-3 py-2 text-xs text-[#2f6f9f] dark:bg-blue-500/10 dark:text-blue-200">Link this task to one or more files, folders, or both. Leave both blank for a general task.</p>}
 
               <div ref={folderPickerRef} className="relative">
-                  <label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Folder{isPcarForm ? ' (optional if files are linked)' : ' (optional)'}</label>
+                  <label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Folder{isPcarForm && auditRequired ? ' (optional if files are linked)' : ' (optional)'}</label>
                   <input
                     type="text"
                     placeholder="Search folder name or full path..."
@@ -2095,7 +2137,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
               {newTask.folderIds.length > 0 && <div className="flex flex-wrap gap-2">{newTask.folderIds.map((id) => { const folder = folders.find((item) => item.folderId === id); return <button type="button" key={id} onClick={() => setNewTask({ ...newTask, folderIds: newTask.folderIds.filter((item) => item !== id), folderId: newTask.folderIds.find((item) => item !== id) || '' })} className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-800 dark:bg-blue-500/15 dark:text-blue-200">{folder ? getFolderPath(folder.folderId) : id} ×</button>; })}</div>}
 
               <div ref={docPickerRef} className="relative">
-                <label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Document{isPcarForm ? ' (released files only; optional if folders are linked)' : ' (optional)'}</label>
+                <label className="block text-sm font-medium text-navy-900 dark:text-white mb-2">Document{isPcarForm && auditRequired ? ' (released files only; optional if folders are linked)' : ' (optional)'}</label>
                 <input
                   type="text"
                   placeholder="Search file name, folder path, or Document ID..."
@@ -2374,7 +2416,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         <ModalOverlay onClose={() => setDeleteConfirm({})} className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <Card className="w-full max-w-sm">
             <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-navy-700">
-              <h2 className="text-lg font-serif font-bold text-navy-900 dark:text-white">Delete Task</h2>
+              <h2 className="text-lg font-serif font-bold text-navy-900 dark:text-white">{deleteConfirm.cancelling ? 'Cancel PCAR' : 'Delete permanently'}</h2>
               <button
                 onClick={() => setDeleteConfirm({})}
                 className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
@@ -2384,8 +2426,9 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
             </div>
             <CardBody>
               <p className="text-gray-700 dark:text-gray-300 mb-6">
-                Are you sure you want to delete <span className="font-semibold">"{deleteConfirm.taskTitle}"</span>? This action cannot be undone.
+                {deleteConfirm.cancelling ? 'Cancel' : 'Permanently delete'} <span className="font-semibold">"{deleteConfirm.taskTitle}"</span>?
               </p>
+              {mode === "pcar" && <label>Reason *<textarea className="field-control" value={reason} onChange={e => setReason(e.target.value)} /></label>}
               <div className="flex gap-2 justify-end">
                 <Button
                   variant="secondary"
@@ -2395,9 +2438,10 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                 </Button>
                 <Button
                   variant="danger"
+                  disabled={mode === "pcar" && !reason.trim()}
                   onClick={() => deleteConfirm.taskId && handleDeleteTask(deleteConfirm.taskId)}
                 >
-                  Delete Task
+                  {deleteConfirm.cancelling ? "Cancel PCAR" : "Delete permanently"}
                 </Button>
               </div>
             </CardBody>
@@ -2409,6 +2453,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         <TaskAttachmentsModal
           taskId={attachmentsFor.taskId}
           taskTitle={attachmentsFor.title}
+          readOnly={tasks.some(task => task.taskId === attachmentsFor.taskId && task.taskType === 'pcar' && ['submitted','done','completed','cancelled'].includes(task.status))}
           onClose={() => setAttachmentsFor(null)}
         />
       )}
@@ -2422,13 +2467,14 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         />
       )}
 
-      {pendingLinkedDocFile && linkedDocument && (
+      {pendingLinkedDocFile && (otherRevisionDocument || linkedDocument) && (
         <UploadNewVersionModal
-          documentId={linkedDocument.documentId}
+          documentId={(otherRevisionDocument ?? linkedDocument)!.documentId}
           file={pendingLinkedDocFile}
+          pcarId={focusedIsPcar ? focusedPcar?.taskId : undefined}
           onClose={() => setPendingLinkedDocFile(null)}
           onUploaded={handleLinkedDocumentVersionUploaded}
-          workflowMode="correction"
+          workflowMode={focusedIsPcar ? "choose" : "correction"}
         />
       )}
     </div>

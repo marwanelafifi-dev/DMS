@@ -15,6 +15,7 @@ function splitFileName(name: string): { base: string; ext: string } {
 }
 
 interface UploadNewVersionModalProps {
+  pcarId?: string;
   documentId: string;
   file: File;
   onClose: () => void;
@@ -25,7 +26,7 @@ interface UploadNewVersionModalProps {
 // Uploading a new version was previously a single silent action (pick a
 // file, it uploads immediately) — no chance to set a version label or touch
 // the document's metadata. This collects both before the upload happens.
-export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, workflowMode = 'choose' }: UploadNewVersionModalProps) {
+export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, pcarId, workflowMode = 'choose' }: UploadNewVersionModalProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [savingAction, setSavingAction] = useState<'draft' | 'submit' | 'release' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -160,7 +161,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, w
         const fileToUpload = finalFileName === file.name ? file : new File([file], finalFileName, { type: file.type });
         const uploadRes = await apiClient.uploadDocument(
           documentId, fileToUpload, isEvidence ? undefined : versionLabel, isEvidence ? undefined : ownerId,
-          isEvidence ? auditCycleId : undefined, ...(!isEvidence && category !== savedCategory ? [category] : []),
+          isEvidence ? auditCycleId : undefined, ...(pcarId ? [!isEvidence && category !== savedCategory ? category : undefined, pcarId] as const : !isEvidence && category !== savedCategory ? [category] as const : [] as const),
         );
         if (!uploadRes.success) throw new Error(uploadRes.error);
         versionId = uploadRes.data?.versionId;

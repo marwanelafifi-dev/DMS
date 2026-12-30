@@ -92,6 +92,7 @@ export interface PageAccessRoleFlags {
   canCreateTasks: boolean;
   canCreatePcars: boolean;
   canVerifyPcars: boolean;
+  canCancelPcars: boolean;
   canReassignTasks: boolean;
   canReassignMyTasks: boolean;
   // Scopes canViewApprovals down to specific C-Doc Workflow stage tabs.
@@ -143,6 +144,7 @@ export interface TaskReminderStage {
 }
 
 export interface TaskNotificationPolicy {
+  pcarRepeatDays?: number;
   enabled: boolean;
   creation: TaskReminderStage;
   firstBeforeDue: TaskReminderStage;
@@ -716,9 +718,10 @@ class APIClient {
   }
 
   // Document Upload/Download
-  async uploadDocument(documentId: string, file: File, versionLabel?: string, ownerId?: string, auditCycleId?: string, category?: string) {
+  async uploadDocument(documentId: string, file: File, versionLabel?: string, ownerId?: string, auditCycleId?: string, category?: string, pcarId?: string) {
     const formData = new FormData();
     formData.append('file', file);
+    if (pcarId) formData.append('pcarId', pcarId);
     if (versionLabel?.trim()) formData.append('versionLabel', versionLabel.trim());
     if (ownerId?.trim()) formData.append('ownerId', ownerId.trim());
     if (auditCycleId?.trim()) formData.append('auditCycleId', auditCycleId.trim());
@@ -876,6 +879,11 @@ class APIClient {
     return data;
   }
 
+  async acceptPcarRevision(approvalId: string, docId: string, taskId: string, versionId: string) {
+    const { data } = await this.client.post(`/approvals/${approvalId}/documents/${docId}/pcars/${taskId}/versions/${versionId}/accept`);
+    return data;
+  }
+
   async qaAcceptApproval(approvalId: string, documentId: string, notes?: string) {
     const { data } = await this.client.post<ApiResponse>(`/approvals/${approvalId}/documents/${documentId}/qa-accept`, {
       notes,
@@ -972,7 +980,7 @@ class APIClient {
   // Tasks
   async getTasks(params?: any) {
     const { data } = await this.client.get<ApiResponse & {
-      registerStats?: { total: number; open: number; inProgress: number; done: number; overdue: number } | null;
+      registerStats?: { total: number; open: number; inProgress: number; submitted?: number; done: number; overdue: number } | null;
     }>('/tasks', { params });
     return {
       ...data,
@@ -1043,8 +1051,18 @@ class APIClient {
     return { ...data, data: Array.isArray(data.data) ? data.data.map(task => this.normalizeTask(task)) : data.data };
   }
 
-  async deleteTask(taskId: string) {
-    const { data } = await this.client.delete<ApiResponse>(`/tasks/${taskId}`);
+  async exportPcars(format: "pdf" | "xlsx", params: Record<string, unknown>) {
+    const res = await this.client.get<Blob>(`/tasks/pcar/export/${format}`, { params, responseType: "blob" });
+    return res.data;
+  }
+
+  async cancelPcar(taskId: string, reason: string) {
+    const { data } = await this.client.post<ApiResponse>('/tasks/' + taskId + '/cancel-pcar', { reason });
+    return data;
+  }
+
+  async deleteTask(taskId: string, reason?: string) {
+    const { data } = await this.client.delete<ApiResponse>(`/tasks/${taskId}`, reason ? { data: { reason } } : undefined);
     return data;
   }
 
@@ -1065,12 +1083,13 @@ class APIClient {
 
   // PCAR review — moves a task from 'open' into the real QA review queue
   // instead of just flipping status locally with no reviewer-facing effect.
-  async submitPcar(taskId: string, payload: { rca: string; correction: string; preventiveActions: string; targetDate: string; tags?: string[] }) {
+  async submitPcar(taskId: string, payload: { rca: string; correction: string; preventiveActions: string; targetDate: string; response?: Record<string, unknown>; tags?: string[] }) {
     const { data } = await this.client.post<ApiResponse>(`/tasks/${taskId}/submit-pcar`, {
       rca: payload.rca,
       correction: payload.correction,
       preventiveActions: payload.preventiveActions,
       targetDate: payload.targetDate,
+      response: payload.response,
       tags: payload.tags,
     });
     return data;

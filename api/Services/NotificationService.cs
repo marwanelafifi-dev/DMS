@@ -18,7 +18,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         {
             var isAuditor = await context.Users.AsNoTracking().AnyAsync(user =>
                 user.UserId == notification.UserId && user.Role != null && user.Role.ToLower() == "auditor");
-            if (isAuditor && (!notification.TaskId.HasValue || !await context.Tasks.AsNoTracking().AnyAsync(task =>
+            if (isAuditor && audit.Source != "pcar_reassigned_from" && (!notification.TaskId.HasValue || !await context.Tasks.AsNoTracking().AnyAsync(task =>
                 task.TaskId == notification.TaskId.Value && task.ManagerId == notification.UserId)))
                 return false;
             var recipientName = await context.Users.AsNoTracking()
@@ -187,7 +187,7 @@ public class NotificationService(DmsContext context, EmailService emailService, 
         if (!sendEmail)
             return (inAppSent, false);
 
-        if ((taskId.HasValue || workflowNotification) && await context.Users.AsNoTracking()
+        if (audit.Source != "pcar_evidence_submitted" && (taskId.HasValue || workflowNotification) && await context.Users.AsNoTracking()
             .AnyAsync(u => u.UserId == recipientUserId && u.Role != null && u.Role.ToLower() == "auditor"))
             return (inAppSent, false);
 
@@ -261,8 +261,11 @@ public class NotificationService(DmsContext context, EmailService emailService, 
             .Where(user => user.IsActive && user.Role != null && verifierRoles.Contains(user.Role))
             .Select(user => user.UserId)
             .ToListAsync();
-        foreach (var verifierId in verifierIds)
-            await NotifyAsync(verifierId, actorUserId, title, body, taskId: taskId);
+        var task = await context.Tasks.AsNoTracking().SingleAsync(t => t.TaskId == taskId);
+        var excluded = task.AssignedToGroupId.HasValue ? await context.GroupMembers.Where(m => m.GroupId == task.AssignedToGroupId).Select(m => m.UserId).ToListAsync() : [];
+        foreach (var verifierId in verifierIds.Where(id => id != task.AssignedToId && id != task.SubmittedById && !excluded.Contains(id)))
+            await NotifyAsync(verifierId, actorUserId, title, body, taskId: taskId,
+                deliveryAudit: new EmailDeliveryAudit(actorUserId, "pcar_evidence_submitted", verifierId, taskId));
     }
 
     public async Task NotifyTaskAssigneesAsync(Guid actorUserId, Guid taskId, string title, string? body = null)

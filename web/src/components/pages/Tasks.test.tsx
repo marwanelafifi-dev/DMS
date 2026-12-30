@@ -274,7 +274,7 @@ describe('PCAR true modal behavior', () => {
   });
 
   it('shows Quality/Auditor verification controls only when the dedicated permission is granted', async () => {
-    const pcar = { ...task, taskType: 'pcar', approvalId: undefined, status: 'submitted' };
+    const pcar = { ...task, taskType: 'pcar', approvalId: undefined, status: 'submitted', submittedById: 'response-author', assignedToId: 'assigned-user' };
     vi.mocked(apiClient.getTasks).mockResolvedValue({ success: true, data: [pcar], totalCount: 1, totalPages: 1 } as any);
     vi.mocked(apiClient.getTask).mockResolvedValue({ success: true, data: { ...pcar, linkedDocuments: [], linkedFolders: [] } } as any);
     vi.mocked(apiClient.getTaskAttachments).mockResolvedValue({ success: true, data: [{ attachmentId: 'evidence', fileName: 'evidence.pdf', createdAt: '2026-01-01' }] } as any);

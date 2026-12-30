@@ -1251,7 +1251,7 @@ public class DocumentsController(
     // POST /api/documents/{id}/upload — upload a file
     [HttpPost("{id}/upload")]
     public async Task<ActionResult<object>> UploadVersion(Guid id, IFormFile file, [FromForm] string? versionLabel = null,
-        [FromForm] Guid? ownerId = null, [FromForm] Guid? auditCycleId = null, [FromForm] string? category = null)
+        [FromForm] Guid? ownerId = null, [FromForm] Guid? auditCycleId = null, [FromForm] string? category = null, [FromForm] Guid? pcarId = null)
     {
         try
         {
@@ -1277,6 +1277,14 @@ public class DocumentsController(
             // Category is editable metadata. A category alone must not turn a
             // file outside an Evidences folder into a linked audit record.
             var userId = GetCurrentUserId();
+            if (pcarId.HasValue)
+            {
+                var finding = await context.Tasks.FirstOrDefaultAsync(t => t.TaskId == pcarId && t.TaskType == "pcar" && t.Status == "open"
+                    && (t.DocumentId == id || context.TaskDocumentLinks.Any(l => l.TaskId == t.TaskId && l.DocumentId == id)));
+                var role = await GetPageAccessRoleAsync(context, userId);
+                if (finding == null || !await HttpContext.RequestServices.GetRequiredService<TaskService>().CanManageTaskAsync(finding, userId, role?.CanManageAllTasks == true))
+                    return BadRequest(new { error = "Select an open PCAR you manage that links to this document" });
+            }
             var previousCategory = document.Category;
             var requestedCategory = string.IsNullOrWhiteSpace(category) ? previousCategory : category.Trim();
             if (requestedCategory != previousCategory)
@@ -1398,6 +1406,7 @@ public class DocumentsController(
             version.S3ObjectKey = objectKey;
 
             // Save to the database
+            version.PcarId = pcarId;
             context.DocumentVersions.Add(version);
             document.CurrentVersionId = version.VersionId;
             document.Category = requestedCategory;

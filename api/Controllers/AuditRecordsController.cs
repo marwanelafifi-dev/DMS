@@ -28,7 +28,7 @@ public class AuditRecordsController(DmsContext context, AccessOverrideService ac
         {
             a.AuditRecordId, a.AuditCycleId, a.Standard, a.Title, a.AuditType, a.Status, a.AuditDate, a.Scope, a.Departments, a.AuditTeam,
             a.AuditPlanReference, a.AuditReportReference, a.AuditPlanDocumentId, a.AuditReportDocumentId, a.Notes, a.AuditTeamUserIds, a.ParticipantUserIds, a.CreatedAt, a.UpdatedAt,
-            OpenPcars = context.Tasks.Count(t => t.AuditRecordId == a.AuditRecordId && t.TaskType == "pcar" && t.Status != "completed" && t.Status != "done"),
+            OpenPcars = context.Tasks.Count(t => t.AuditRecordId == a.AuditRecordId && t.TaskType == "pcar" && t.Status != "completed" && t.Status != "done" && t.Status != "cancelled"),
         }).ToListAsync();
         return Ok(new { success = true, data = records });
     }

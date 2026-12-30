@@ -27,7 +27,7 @@ public class TaskEscalationService(DmsContext context, NotificationService notif
         // for older/imported task rows that predate the canonical
         // "completed" value.
         var tasks = await context.Tasks.AsNoTracking()
-            .Where(t => t.Status.ToLower() != "completed" && t.Status.ToLower() != "done" && t.DueDate != null)
+            .Where(t => t.Status.ToLower() != "completed" && t.Status.ToLower() != "done" && t.Status != "cancelled" && t.DueDate != null)
             .ToListAsync();
         foreach (var task in tasks)
         {
@@ -35,6 +35,16 @@ public class TaskEscalationService(DmsContext context, NotificationService notif
             var (stage, stagePolicy, label) = ResolveStage(today, due, policy);
             if (stage == null || stagePolicy == null) continue;
 
+            if (task.TaskType == "pcar" && stage == "overdue")
+            {
+                var last = await context.TaskEscalations.Where(e => e.TaskId == task.TaskId && e.Stage.StartsWith("overdue"))
+                    .OrderByDescending(e => e.SentAt).FirstOrDefaultAsync();
+                if (last != null)
+                {
+                    if (now < last.SentAt.AddDays(policy.PcarRepeatDays)) continue;
+                    stage = $"overdue_{today:yyyyMMdd}";
+                }
+            }
             if (await context.TaskEscalations.AnyAsync(e => e.TaskId == task.TaskId && e.Stage == stage)) continue;
             var recipients = await policyService.GetRecipientIdsAsync(task, stagePolicy);
 
@@ -49,7 +59,7 @@ public class TaskEscalationService(DmsContext context, NotificationService notif
                 SELECT task_id, {stage}, {now}
                 FROM dms_tasks
                 WHERE task_id = {task.TaskId} AND due_date = {DateOnly.FromDateTime(due)}
-                    AND lower(status) NOT IN ('completed', 'done')
+                    AND lower(status) NOT IN ('completed', 'done', 'cancelled')
                 ON CONFLICT (task_id, stage) DO NOTHING
                 """);
             if (claimed == 0) continue;

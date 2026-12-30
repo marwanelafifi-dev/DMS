@@ -10,7 +10,7 @@ import { DepartmentReadinessPanel } from './DepartmentReadinessPanel';
 import { usePublishGuideState } from '../page-guide/PageGuideProvider';
 import { featureTargets, type GuideSnapshot, type GuideTarget } from '../page-guide/guideTypes';
 
-const isClosed = (task: Task) => task.status === 'done' || task.status === 'completed';
+const isClosed = (task: Task) => task.status === 'done' || task.status === 'completed' || task.status === 'cancelled';
 const isOverdue = (task: Task) => {
   if (!task.dueDate) return false;
   const due = new Date(task.dueDate);
@@ -80,6 +80,7 @@ export function IsoReadiness({ standard = 'ISO 9001:2015' }: { standard?: 'ISO 9
   }, [standard]);
 
   const pcars = useMemo(() => tasks.filter((task) => task.taskType === 'pcar' && task.auditStandard === standard && task.auditCycleId === activeCycleId), [tasks, standard, activeCycleId]);
+  const unscopedPcars = tasks.filter(t => t.taskType === "pcar" && !!t.departmentFolderId && !t.auditCycleId && (!t.auditStandard || t.auditStandard === standard) && !isClosed(t));
   const openPcars = pcars.filter((task) => !isClosed(task));
   const overduePcars = openPcars.filter(isOverdue);
   const openTasks = tasks.filter((task) => task.taskType !== 'pcar' && !isClosed(task));
@@ -115,6 +116,7 @@ export function IsoReadiness({ standard = 'ISO 9001:2015' }: { standard?: 'ISO 9
       {tasksLoadError ? <p role="alert" className="px-5 py-5 text-sm text-[#9f3038] dark:text-red-200">Tasks and PCARs could not be loaded. Refresh this page to try again.</p> : <div className="grid divide-y divide-[#dbe2ec] lg:grid-cols-2 lg:divide-x lg:divide-y-0 dark:divide-white/10"><WorkList title="Unfinished tasks" items={openTasks} overdueCount={overdueTasks.length} route="/tasks" emptyText="No unfinished tasks visible to you." onNavigate={navigate} />{cycleLoadError ? <p role="alert" className="px-5 py-5 text-sm text-[#9f3038] dark:text-red-200">The active audit cycle could not be loaded. Refresh this page to see its PCARs.</p> : <WorkList title="Open cycle PCARs" items={openPcars} overdueCount={overduePcars.length} route="/pcars" emptyText={activeCycleId ? 'No open PCARs linked to the active cycle.' : 'No active audit cycle is selected.'} onNavigate={navigate} />}</div>}
     </CardBody></Card>
 
+    {unscopedPcars.length > 0 && <WorkList title="Department PCARs without an audit cycle" items={unscopedPcars} overdueCount={unscopedPcars.filter(isOverdue).length} route="/pcars" emptyText="" onNavigate={navigate} />}
     <DepartmentReadinessPanel users={users} tasks={tasks} evidence={documents} requirements={coverageItems} contacts={readinessContacts} coveredFolders={coveredFolders} standard={standard} activeCycleId={activeCycleId} loadError={cycleLoadError || tasksLoadError || usersLoadError || evidenceLoadError || coverageLoadError || contactsLoadError} query={departmentSearch} onQueryChange={setDepartmentSearch} />
   </div>;
 }

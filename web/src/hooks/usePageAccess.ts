@@ -35,6 +35,7 @@ const NO_ACCESS_FLAGS: PageAccessRoleFlags = {
   canCreateTasks: false,
   canCreatePcars: false,
   canVerifyPcars: false,
+  canCancelPcars: false,
   canReassignTasks: false,
   canReassignMyTasks: false,
   canViewQaStage: false,

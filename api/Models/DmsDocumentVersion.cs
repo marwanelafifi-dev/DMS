@@ -2,6 +2,9 @@ namespace DMS.Api.Models;
 
 public class DmsDocumentVersion
 {
+    public Guid? PcarId { get; set; }
+    public Guid? PcarAcceptedById { get; set; }
+    public DateTime? PcarAcceptedAt { get; set; }
     public Guid VersionId { get; set; }
     public Guid DocumentId { get; set; }
     public string VersionNumber { get; set; } = string.Empty;

@@ -119,10 +119,11 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
     // up this document; a real correction task never passes through
     // "submitted" at all (ResubmitForReview moves it straight to
     // "completed"), so this doesn't change that path.
-    private async Task<object?> GetOpenLinkedTaskAsync(Guid documentId)
+    private async Task<object?> GetOpenLinkedTaskAsync(Guid documentId, Guid versionId)
     {
         var task = await context.Tasks
-            .Where(t => t.DocumentId == documentId && t.Status == "open")
+            .Where(t => t.Status == "open" && (t.DocumentId == documentId || (t.TaskType == "pcar" && context.TaskDocumentLinks.Any(link => link.TaskId == t.TaskId && link.DocumentId == documentId)))
+                && !context.DocumentVersions.Any(v => v.VersionId == versionId && v.PcarId == t.TaskId && v.PcarAcceptedAt.HasValue))
             .Include(t => t.AssignedTo)
             .Include(t => t.AssignedToGroup)
             .OrderByDescending(t => t.CreatedAt)
@@ -133,10 +134,38 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
         {
             task.TaskId,
             task.TaskNumber,
+            task.FindingNumber,
+            hasLinkedRevision = await context.DocumentVersions.AnyAsync(v => v.PcarId == task.TaskId && v.VersionId == versionId),
             task.Title,
             task.Status,
             assigneeName = task.AssignedTo?.FullName ?? task.AssignedToGroup?.Name,
         };
+    }
+
+    [HttpPost("{approvalId}/documents/{documentId}/pcars/{taskId}/versions/{versionId}/accept")]
+    public async Task<ActionResult<object>> AcceptPcarRevision(Guid approvalId, Guid documentId, Guid taskId, Guid versionId)
+    {
+        var actor = GetCurrentUserId();
+        var role = await GetPageAccessRoleAsync(context, actor);
+        if (role?.Role != "Quality" || !role.CanApprove) return StatusCode(403, new { success = false, error = "Quality approval permission required" });
+        await using var tx = await context.Database.BeginTransactionAsync();
+        await taskService.LockTaskAsync(taskId);
+        var review = await context.ApprovalDocuments.FirstOrDefaultAsync(a => a.ApprovalId == approvalId && a.DocumentId == documentId
+            && a.VersionId == versionId && a.Status == "pending" && !a.IsObsoleteRequest);
+        if (review == null || !(review.CurrentStage == "qa_review" && role.CanViewQaStage || review.CurrentStage == "final_release" && role.CanViewFinalReleaseStage))
+            return Conflict(new { error = "This revision is not pending a Quality decision" });
+        var folderCheck = await RequireFolderReadAccessAsync(actor, documentId, false);
+        if (folderCheck != null) return folderCheck;
+        var version = await context.DocumentVersions.FirstOrDefaultAsync(v => v.PcarId == taskId && v.VersionId == versionId && v.DocumentId == documentId
+            && context.Tasks.Any(t => t.TaskId == taskId && t.Status == "open" && t.TaskType == "pcar")
+            && context.Documents.Any(d => d.DocumentId == documentId && d.CurrentVersionId == versionId));
+        if (version == null || version.PcarAcceptedAt.HasValue) return Conflict(new { error = "The linked PCAR revision has changed" });
+        version.PcarAcceptedById = actor;
+        version.PcarAcceptedAt = DateTime.UtcNow;
+        auditService.StageEntry(actor, "PCAR_REVISION_ACCEPTED", new { TaskId = taskId, VersionId = versionId, ApprovalId = approvalId, DocumentId = documentId });
+        await context.SaveChangesAsync();
+        await tx.CommitAsync();
+        return Ok(new { success = true });
     }
 
     // A correction task assigned to a Group has no single inbox — every member
@@ -179,7 +208,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
     private async Task CompleteOpenTasksForApprovalAsync(Guid approvalId, Guid documentId, Guid userId)
     {
         var openTasks = await context.Tasks
-            .Where(t => t.ApprovalId == approvalId && t.DocumentId == documentId && t.Status != "completed")
+            .Where(t => t.TaskType != "pcar" && t.ApprovalId == approvalId && t.DocumentId == documentId && t.Status != "completed")
             .ToListAsync();
         foreach (var openTask in openTasks)
         {
@@ -419,7 +448,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                 || !await accessOverrideService.HasDocumentReadAccessAsync(userId, documentId, approvalDocument.Document.FolderId)))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You do not have access to this document" });
 
-            var linkedTask = await GetOpenLinkedTaskAsync(documentId);
+            var linkedTask = await GetOpenLinkedTaskAsync(documentId, approvalDocument.VersionId);
 
             return Ok(new
             {
@@ -467,6 +496,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
                     versionNumber = approvalDocument.Version?.VersionNumber,
                     fileSizeBytes = approvalDocument.Version?.FileSizeBytes,
                     sha256Hash = approvalDocument.Version?.Sha256Hash,
+                    canAcceptPcarRevision = access?.Role == "Quality" && access.CanApprove && !approvalDocument.IsObsoleteRequest && (approvalDocument.CurrentStage == "qa_review" || approvalDocument.CurrentStage == "final_release"),
                     linkedTask,
                     blocked = linkedTask != null,
                 },
@@ -591,7 +621,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             // references it — blocks the reviewer's action (see the
             // qa-accept/manager-approve/manager-self-correct/qa-final-release
             // guards) and is surfaced here so the row explains why.
-            var linkedTask = await GetOpenLinkedTaskAsync(ad.DocumentId);
+            var linkedTask = await GetOpenLinkedTaskAsync(ad.DocumentId, ad.VersionId);
             data.Add(new
             {
                 ApprovalId = ad.ApprovalId,
@@ -728,7 +758,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument.CurrentStage != "qa_review" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a QA decision." });
 
-            var qaAcceptBlockingTask = await GetOpenLinkedTaskAsync(documentId);
+            var qaAcceptBlockingTask = await GetOpenLinkedTaskAsync(documentId, approvalDocument.VersionId);
             if (qaAcceptBlockingTask != null)
                 return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask = qaAcceptBlockingTask });
 
@@ -811,6 +841,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.Status = "correction_requested";
             approvalDocument.UpdatedAt = DateTime.UtcNow;
 
+            if (request.TaskType?.Trim().Equals("pcar", StringComparison.OrdinalIgnoreCase) == true) return BadRequest(new { error = "Use Raise PCAR" });
             var task = new DmsTask
             {
                 TaskId = Guid.NewGuid(),
@@ -902,7 +933,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument.CurrentStage != "manager_review" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a manager decision." });
 
-            var managerApproveBlockingTask = await GetOpenLinkedTaskAsync(documentId);
+            var managerApproveBlockingTask = await GetOpenLinkedTaskAsync(documentId, approvalDocument.VersionId);
             if (managerApproveBlockingTask != null)
                 return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask = managerApproveBlockingTask });
 
@@ -988,6 +1019,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.UpdatedAt = DateTime.UtcNow;
             approvalDocument.ManagerNotes = request.RejectionReason;
 
+            if (request.TaskType?.Trim().Equals("pcar", StringComparison.OrdinalIgnoreCase) == true) return BadRequest(new { error = "Use Raise PCAR" });
             var task = new DmsTask
             {
                 TaskId = Guid.NewGuid(),
@@ -1084,7 +1116,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument.CurrentStage != "manager_review" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a manager decision." });
 
-            var selfCorrectBlockingTask = await GetOpenLinkedTaskAsync(documentId);
+            var selfCorrectBlockingTask = await GetOpenLinkedTaskAsync(documentId, approvalDocument.VersionId);
             if (selfCorrectBlockingTask != null)
                 return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask = selfCorrectBlockingTask });
 
@@ -1196,7 +1228,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument.CurrentStage != "final_release" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a final-quality decision." });
 
-            var releaseBlockingTask = await GetOpenLinkedTaskAsync(documentId);
+            var releaseBlockingTask = await GetOpenLinkedTaskAsync(documentId, approvalDocument.VersionId);
             if (releaseBlockingTask != null)
                 return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask = releaseBlockingTask });
 
@@ -1280,7 +1312,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (!await HasEligibleFolderVpAsync(documentId))
                 return BadRequest(new { success = false, error = "Assign an active VP reviewer with VP Approval, Approve and Document Workflow permissions in Edit Folder. Check folder and file read restrictions if routing is still blocked." });
 
-            var blockingTask = await GetOpenLinkedTaskAsync(documentId);
+            var blockingTask = await GetOpenLinkedTaskAsync(documentId, approvalDocument.VersionId);
             if (blockingTask != null) return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask });
 
             approvalDocument.CurrentStage = "vp_approval";
@@ -1324,7 +1356,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             if (approvalDocument.CurrentStage != "vp_approval" || approvalDocument.Status != "pending")
                 return Conflict(new { success = false, error = "This document is no longer awaiting a VP decision." });
 
-            var blockingTask = await GetOpenLinkedTaskAsync(documentId);
+            var blockingTask = await GetOpenLinkedTaskAsync(documentId, approvalDocument.VersionId);
             if (blockingTask != null) return BadRequest(new { success = false, error = "This document has an open task that must be completed first", blockingTask });
             var document = await context.Documents.FirstOrDefaultAsync(d => d.DocumentId == documentId);
             if (document == null) return NotFound(new { success = false, error = "Document not found" });
@@ -1387,6 +1419,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.UpdatedAt = DateTime.UtcNow;
             approvalDocument.ReleaseNotes = request.RejectionReason;
 
+            if (request.TaskType?.Trim().Equals("pcar", StringComparison.OrdinalIgnoreCase) == true) return BadRequest(new { error = "Use Raise PCAR" });
             var task = new DmsTask
             {
                 TaskId = Guid.NewGuid(),
@@ -1473,6 +1506,7 @@ public class ApprovalsController(DmsContext context, AuditService auditService, 
             approvalDocument.Status = "correction_requested";
             approvalDocument.UpdatedAt = DateTime.UtcNow;
             approvalDocument.VpNotes = request.RejectionReason;
+            if (request.TaskType?.Trim().Equals("pcar", StringComparison.OrdinalIgnoreCase) == true) return BadRequest(new { error = "Use Raise PCAR" });
             var task = new DmsTask
             {
                 TaskId = Guid.NewGuid(), DocumentId = documentId, ApprovalId = approvalId,

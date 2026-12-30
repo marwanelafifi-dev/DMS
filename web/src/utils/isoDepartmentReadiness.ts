@@ -45,6 +45,7 @@ export type DepartmentReadiness = {
   pcarCount: number;
   missingEvidenceCount: number;
   evidenceUploadCount: number;
+  departmentPcars: Task[];
   missingWithoutOwner: ReadinessRequirement[];
 };
 
@@ -57,7 +58,7 @@ export type DepartmentReadinessResult = {
 };
 
 type DepartmentBuilder = DepartmentReadiness & { peopleById: Map<string, PersonReadiness> };
-const isOpen = (task: Task) => task.status !== 'done' && task.status !== 'completed';
+const isOpen = (task: Task) => task.status !== 'done' && task.status !== 'completed' && task.status !== 'cancelled';
 const key = (id: string) => id.toLowerCase();
 
 export function buildDepartmentReadiness(
@@ -69,6 +70,7 @@ export function buildDepartmentReadiness(
   activeCycleId: string | null,
   contacts: ReadinessContact[],
   coveredFolders: ReadinessCoveredFolder[] = [],
+  canViewAllDepartments = false,
 ): DepartmentReadinessResult {
   const usersById = new Map(users.map(user => [key(user.userId), user]));
   const contactsByFolder = new Map<string, Set<string>>();
@@ -86,7 +88,7 @@ export function buildDepartmentReadiness(
     const id = key(folder.departmentFolderId);
     let department = departmentsById.get(id);
     if (!department) {
-      department = { id, name: folder.departmentFolderName, people: [], peopleById: new Map(), requirementCount: 0, taskCount: 0, pcarCount: 0, missingEvidenceCount: 0, evidenceUploadCount: 0, missingWithoutOwner: [] };
+      department = { id, name: folder.departmentFolderName, people: [], peopleById: new Map(), requirementCount: 0, taskCount: 0, pcarCount: 0, missingEvidenceCount: 0, evidenceUploadCount: 0, departmentPcars: [], missingWithoutOwner: [] };
       departmentsById.set(id, department);
     }
     departmentByProcessFolder.set(key(folder.folderId), department);
@@ -115,7 +117,7 @@ export function buildDepartmentReadiness(
     const id = key(requirement.departmentFolderId);
     let department = departmentsById.get(id);
     if (!department) {
-      department = { id, name: requirement.departmentFolderName, people: [], peopleById: new Map(), requirementCount: 0, taskCount: 0, pcarCount: 0, missingEvidenceCount: 0, evidenceUploadCount: 0, missingWithoutOwner: [] };
+      department = { id, name: requirement.departmentFolderName, people: [], peopleById: new Map(), requirementCount: 0, taskCount: 0, pcarCount: 0, missingEvidenceCount: 0, evidenceUploadCount: 0, departmentPcars: [], missingWithoutOwner: [] };
       departmentsById.set(id, department);
     }
     department.requirementCount += 1;
@@ -158,13 +160,21 @@ export function buildDepartmentReadiness(
   const unassignedPcars: Task[] = [];
   for (const task of tasks.filter(isOpen)) {
     const isPcar = task.taskType === 'pcar';
-    if (isPcar && (!activeCycleId || task.auditStandard !== standard || task.auditCycleId !== activeCycleId)) continue;
+    const withoutCycle = isPcar && !!task.departmentFolderId && !task.auditCycleId && (!task.auditStandard || task.auditStandard === standard);
+    if (isPcar && !withoutCycle && (!activeCycleId || task.auditStandard !== standard || task.auditCycleId !== activeCycleId)) continue;
     const assigneeIds = task.assignedTo ? [task.assignedTo] : task.assignedToGroupMemberIds ?? [];
     let department = task.documentId ? departmentByDocument.get(key(task.documentId)) : undefined;
+    if (!department && task.departmentFolderId) department = departmentsById.get(key(task.departmentFolderId));
+    if (!department && isPcar && canViewAllDepartments && task.departmentFolderId && task.departmentFolderName) {
+      const id = key(task.departmentFolderId);
+      department = { id, name: task.departmentFolderName, people: [], peopleById: new Map(), requirementCount: 0, taskCount: 0, pcarCount: 0, missingEvidenceCount: 0, evidenceUploadCount: 0, departmentPcars: [], missingWithoutOwner: [] };
+      departmentsById.set(id, department);
+    }
     if (!department && task.folderId) department = departmentByProcessFolder.get(key(task.folderId));
     // Department groups are deliberately named after their Procedure
     // department. Prefer that explicit mapping over guessing from members:
     // Quality, for example, often has members responsible in other areas.
+    if (task.departmentFolderId && !department) { unassignedPcars.push(task); continue; }
     const assignedGroupName = task.assignedToGroupName;
     if (!department && assignedGroupName)
       department = [...departmentsById.values()].find(item => key(item.name) === key(assignedGroupName));
@@ -174,6 +184,7 @@ export function buildDepartmentReadiness(
     }
     const people = department ? assigneeIds.map(userId => personFor(department!, userId)).filter((person): person is PersonReadiness => Boolean(person)) : [];
     if (people.length > 0) for (const person of people) (isPcar ? person.pcars : person.tasks).push(task);
+    else if (isPcar && task.departmentFolderId && department) department.departmentPcars.push(task);
     else (isPcar ? unassignedPcars : unassignedTasks).push(task);
   }
 
@@ -181,7 +192,7 @@ export function buildDepartmentReadiness(
   for (const department of departments) {
     department.people.sort((left, right) => left.user.fullName.localeCompare(right.user.fullName));
     department.taskCount = new Set(department.people.flatMap(person => person.tasks.map(task => task.taskId))).size;
-    department.pcarCount = new Set(department.people.flatMap(person => person.pcars.map(task => task.taskId))).size;
+    department.pcarCount = department.departmentPcars.length + new Set(department.people.flatMap(person => person.pcars.map(task => task.taskId))).size;
   }
   departments.sort((left, right) => {
     const leftBlockers = left.taskCount + left.pcarCount + left.missingEvidenceCount;

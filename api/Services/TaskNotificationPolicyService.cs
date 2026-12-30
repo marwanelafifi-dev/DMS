@@ -7,7 +7,7 @@ namespace DMS.Api.Services;
 
 // The task/PCAR notification schedule is admin-managed rather than compiled
 // into TaskEscalationService. The defaults exactly preserve the agreed policy:
-// creation; 3 and 1 days before; due date; then overdue, all without repeats.
+// creation; 3 and 1 days before; due date; then overdue. PCAR overdue alerts repeat at the configured interval.
 public sealed record TaskReminderRecipients(
     bool Assignee = true,
     bool FolderOwner = false,
@@ -31,7 +31,7 @@ public sealed record TaskNotificationPolicy(
     TaskReminderStage FirstBeforeDue,
     TaskReminderStage SecondBeforeDue,
     TaskReminderStage DueDate,
-    TaskReminderStage Overdue)
+    TaskReminderStage Overdue, int PcarRepeatDays = 7)
 {
     public const string SettingKey = "task_notification_policy";
 
@@ -61,6 +61,7 @@ public class TaskNotificationPolicyService(DmsContext context)
 
     public static string? Validate(TaskNotificationPolicy policy)
     {
+        if (policy.PcarRepeatDays is < 1 or > 365) return "PCAR repeat interval must be between 1 and 365 days";
         var leadStages = new[] { policy.FirstBeforeDue, policy.SecondBeforeDue };
         if (leadStages.Any(stage => stage.DaysBeforeDue is < 1 or > 365))
             return "Reminder lead days must be between 1 and 365";
@@ -129,6 +130,7 @@ public class TaskNotificationPolicyService(DmsContext context)
     {
         var folderIds = await context.TaskFolderLinks.AsNoTracking().Where(link => link.TaskId == task.TaskId)
             .Select(link => link.FolderId).ToListAsync();
+        if (task.DepartmentFolderId.HasValue) folderIds.Add(task.DepartmentFolderId.Value);
         if (task.FolderId.HasValue) folderIds.Add(task.FolderId.Value);
         var documentIds = await context.TaskDocumentLinks.AsNoTracking().Where(link => link.TaskId == task.TaskId)
             .Select(link => link.DocumentId).ToListAsync();

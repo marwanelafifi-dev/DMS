@@ -96,6 +96,7 @@ public class PageAccessRolesController(DmsContext context, AuditService auditSer
                 CanCreateTasks = req.CanCreateTasks,
                 CanCreatePcars = req.CanCreatePcars,
                 CanVerifyPcars = req.CanVerifyPcars,
+                CanCancelPcars = req.CanCancelPcars,
                 CanReassignTasks = req.CanReassignTasks,
                 CanReassignMyTasks = req.CanReassignMyTasks,
                 CanViewQaStage = req.CanViewQaStage,
@@ -169,6 +170,7 @@ public class PageAccessRolesController(DmsContext context, AuditService auditSer
             entity.CanCreateTasks = req.CanCreateTasks;
             entity.CanCreatePcars = req.CanCreatePcars;
             entity.CanVerifyPcars = req.CanVerifyPcars;
+            entity.CanCancelPcars = req.CanCancelPcars;
             entity.CanReassignTasks = req.CanReassignTasks;
             entity.CanReassignMyTasks = req.CanReassignMyTasks;
             entity.CanViewQaStage = req.CanViewQaStage;
@@ -262,6 +264,7 @@ public class PageAccessRolesController(DmsContext context, AuditService auditSer
                 CanCreateTasks = entity.CanCreateTasks,
                 CanCreatePcars = entity.CanCreatePcars,
                 CanVerifyPcars = entity.CanVerifyPcars,
+                CanCancelPcars = entity.CanCancelPcars,
                 CanReassignTasks = entity.CanReassignTasks,
                 CanReassignMyTasks = entity.CanReassignMyTasks,
                 CanViewQaStage = entity.CanViewQaStage,
@@ -350,7 +353,7 @@ public record UpdatePageAccessRoleRequest(
     bool CanViewQaStage = true, bool CanViewManagerStage = true, bool CanViewFinalReleaseStage = true, bool CanViewVpApprovalStage = false,
     bool CanApprove = false, bool CanReject = false, bool CanResolveDocumentId = false, bool CanSendAnnouncements = false,
     bool CanDeleteReminders = false, bool CanDeleteDocumentVersions = false, bool CanManageBulkActions = false,
-    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool CanVerifyPcars = false);
+    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool CanCancelPcars = false, bool CanVerifyPcars = false);
 
 public record RenamePageAccessRoleRequest(string NewRole);
 
@@ -367,4 +370,4 @@ public record CreatePageAccessRoleRequest(
     bool CanViewQaStage = true, bool CanViewManagerStage = true, bool CanViewFinalReleaseStage = true, bool CanViewVpApprovalStage = false,
     bool CanApprove = false, bool CanReject = false, bool CanResolveDocumentId = false, bool CanSendAnnouncements = false,
     bool CanDeleteReminders = false, bool CanDeleteDocumentVersions = false, bool CanManageBulkActions = false,
-    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool CanVerifyPcars = false);
+    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool CanCancelPcars = false, bool CanVerifyPcars = false);

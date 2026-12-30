@@ -6,6 +6,7 @@ namespace DMS.Api.Services;
 
 public sealed class TaskRegisterFilters
 {
+    public string? SourceType { get; set; }
     public string? Register { get; set; }
     public string? Search { get; set; }
     public string? Priority { get; set; }
@@ -15,7 +16,7 @@ public sealed class TaskRegisterFilters
     public Guid? OwnerId { get; set; }
 }
 
-public sealed record TaskRegisterStats(int Total, int Open, int InProgress, int Done, int Overdue);
+public sealed record TaskRegisterStats(int Total, int Open, int InProgress, int Done, int Overdue, int Submitted = 0);
 
 public class TaskService(DmsContext context, AuditService auditService, NotificationService notificationService, AccessOverrideService accessOverrideService, ILogger<TaskService> logger)
 {
@@ -23,6 +24,17 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
     // whoever gets to it first can act on it, not a fan-out of per-member
     // duplicates. This is the single place that answers "can this user act on
     // this task", used by both completion and resubmission.
+    public void StagePcarChange(DmsTask task, Guid actor, string action, string? reason = null)
+    {
+        var changes = context.Entry(task).Properties.Where(p => p.Metadata.Name != nameof(task.UpdatedAt))
+            .Select(p => (p.Metadata.Name, p.OriginalValue, p.CurrentValue)).ToArray();
+        var delta = AuditService.BuildChanges(changes);
+        if (delta.Count > 0) auditService.StageEntry(actor, action, new { task.TaskId, task.FindingNumber, Reason = reason, Changes = delta });
+    }
+
+    public Task LockTaskAsync(Guid id) => context.Database.ExecuteSqlInterpolatedAsync(
+        $"SELECT task_id FROM dms_tasks WHERE task_id = {id} FOR UPDATE");
+
     public async Task<bool> IsAssigneeAsync(DmsTask task, Guid userId)
     {
         if (task.AssignedToId == userId)
@@ -153,6 +165,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
         return context.Tasks.Where(task =>
             task.AssignedToId == userId
             || (task.AssignedToGroupId.HasValue && myGroupIds.Contains(task.AssignedToGroupId.Value))
+            || (task.DepartmentFolderId.HasValue && managedFolderIds.Contains(task.DepartmentFolderId.Value))
             || (task.FolderId.HasValue && managedFolderIds.Contains(task.FolderId.Value))
             || context.TaskFolderLinks.Any(link => link.TaskId == task.TaskId && managedFolderIds.Contains(link.FolderId))
             || (task.DocumentId.HasValue && context.Documents.Any(document =>
@@ -165,6 +178,10 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
     // permission never turns into edit/reassign/complete authority by itself.
     private IQueryable<DmsTask> GetVisibleTasksQuery(Guid userId, bool canViewAllTasks) =>
         canViewAllTasks ? context.Tasks : GetScopedTaskAuthorityQuery(userId);
+
+    public IQueryable<DmsTask> GetPcarRegister(Guid userId, bool viewAll, TaskRegisterFilters filters, string? status) =>
+        ApplyRegisterFilters(GetVisibleTasksQuery(userId, viewAll).AsNoTracking().Where(t => t.TaskType == "pcar"), filters, status)
+            .OrderBy(t => !t.DueDate.HasValue).ThenBy(t => t.DueDate).ThenByDescending(t => t.CreatedAt).ThenBy(t => t.TaskId);
 
     public Task<bool> CanViewTaskAsync(DmsTask task, Guid userId, bool canViewAllTasks) =>
         GetVisibleTasksQuery(userId, canViewAllTasks).AnyAsync(candidate => candidate.TaskId == task.TaskId);
@@ -193,6 +210,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
             .Where(link => link.TaskId == task.TaskId)
             .Select(link => link.FolderId)
             .ToListAsync();
+        if (task.DepartmentFolderId.HasValue) folderIds.Add(task.DepartmentFolderId.Value);
         if (task.FolderId.HasValue) folderIds.Add(task.FolderId.Value);
 
         var documentIds = await context.TaskDocumentLinks.AsNoTracking()
@@ -316,6 +334,21 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
                     t.AuditStandard,
                     t.AuditCycleId,
                     t.AuditRecordId,
+                    t.SourceType,
+                    t.SourceReference,
+                    t.DepartmentFolderId,
+                    DepartmentFolderName = context.Folders.Where(f => f.FolderId == t.DepartmentFolderId).Select(f => f.Name).FirstOrDefault(),
+                    t.SimilarElsewhere,
+                    t.SimilarWhere,
+                    t.RiskUpdate,
+                    t.RiskReference,
+                    t.QmsChangeNeeded,
+                    t.QmsChangeReference,
+                    t.SubmittedById,
+                    t.SubmittedAt,
+                    t.CancelReason,
+                    t.CancelledById,
+                    t.CancelledAt,
                     t.RiskSeverity,
                     Priority = t.RiskSeverity ?? "medium",
                     t.AssignedToId,
@@ -335,7 +368,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
                     t.QaReviewedAt,
                     CanManage = manageableTaskIds.Contains(t.TaskId),
                     CanEditDescription = t.Status == "open" && (canEditAllOpenDescriptions || t.ManagerId == userId),
-                    IsOverdue = t.DueDate.HasValue && t.DueDate < today && t.Status != "completed" && t.Status != "done",
+                    IsOverdue = t.DueDate.HasValue && t.DueDate < today && t.Status != "completed" && t.Status != "done" && t.Status != "cancelled",
                     t.CreatedAt,
                     t.UpdatedAt
                 })
@@ -356,7 +389,8 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
             group.Count(t => t.Status == "open"),
             group.Count(t => t.Status == "in_progress"),
             group.Count(t => t.Status == "completed" || t.Status == "done"),
-            group.Count(t => t.DueDate < today && t.Status != "completed" && t.Status != "done")
+            group.Count(t => t.DueDate < today && t.Status != "completed" && t.Status != "done" && t.Status != "cancelled"),
+            group.Count(t => t.Status == "submitted")
         ));
 
     internal static IQueryable<DmsTask> ApplyRegisterFilters(IQueryable<DmsTask> query, TaskRegisterFilters filters, string? status)
@@ -376,6 +410,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
                 || (t.StandardClause != null && t.StandardClause.ToLower().Contains(search))
                 || (t.AuditorNotes != null && t.AuditorNotes.ToLower().Contains(search)));
         }
+        if (!string.IsNullOrEmpty(filters.SourceType)) query = query.Where(t => t.SourceType == filters.SourceType);
         if (!string.IsNullOrEmpty(filters.Priority))
             query = query.Where(t => (t.RiskSeverity ?? "medium") == filters.Priority);
         if (!string.IsNullOrEmpty(filters.AuditStage))
@@ -450,7 +485,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
         }
     }
 
-    public async Task<TaskResult> UpdateTaskAsync(Guid taskId, string? title = null, string? description = null, DateTime? dueDate = null, string? riskSeverity = null, string? status = null, string? rca = null, string? correction = null, string? preventiveActions = null, Guid? assignedToId = null, Guid? assignedToGroupId = null, string? taskType = null, string[]? tags = null, string? auditStage = null)
+    public async Task<TaskResult> UpdateTaskAsync(Guid taskId, Guid actor, string? title = null, string? description = null, DateTime? dueDate = null, string? riskSeverity = null, string? status = null, string? rca = null, string? correction = null, string? preventiveActions = null, Guid? assignedToId = null, Guid? assignedToGroupId = null, string? taskType = null, string[]? tags = null, string? auditStage = null)
     {
         try
         {
@@ -461,6 +496,10 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
 
             // Both null means "no reassignment requested", not "unassign" — a
             // task always has exactly one of the two set (DB CHECK constraint).
+            if ((task.TaskType == "pcar" || taskType?.Trim().Equals("pcar", StringComparison.OrdinalIgnoreCase) == true) && taskType != null && taskType.Trim().ToLowerInvariant() != task.TaskType)
+                return TaskResult.Invalid("PCAR action cannot be changed");
+            if (task.TaskType == "pcar" && status != null) return TaskResult.Invalid("Use a dedicated PCAR workflow action");
+            if (task.TaskType == "pcar" && task.Status != "open" && (rca != null || correction != null || preventiveActions != null)) return TaskResult.Invalid("The submitted response is read-only");
             var originalAssignment = (task.AssignedToId, task.AssignedToGroupId);
             if (assignedToId.HasValue || assignedToGroupId.HasValue)
             {
@@ -534,7 +573,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
 
             task.UpdatedAt = DateTime.UtcNow;
 
-            context.Tasks.Update(task);
+            if (task.TaskType == "pcar") StagePcarChange(task, actor, "PCAR_UPDATED");
             await context.SaveChangesAsync();
 
             logger.LogInformation("Updated task {TaskId}", taskId);
@@ -583,10 +622,12 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
     // all three fields into Description as plain text — harmless on a first
     // submit, but re-running it on every click (nothing stopped resubmission)
     // kept prepending onto the same string forever.
-    public async Task<TaskResult> SubmitPcarAsync(Guid taskId, Guid userId, string rca, string correction, string preventiveActions, DateTime targetDate, string[]? tags = null, bool canManageAllTasks = false)
+    public async Task<TaskResult> SubmitPcarAsync(Guid taskId, Guid userId, string rca, string correction, string preventiveActions, DateTime targetDate, string[]? tags = null, bool canManageAllTasks = false, PcarResponse? response = null)
     {
         try
         {
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            await LockTaskAsync(taskId);
             var task = await context.Tasks.FirstOrDefaultAsync(t => t.TaskId == taskId);
             if (task == null)
                 return TaskResult.NotFound("Task not found");
@@ -600,6 +641,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
             if (task.Status != "open")
                 return TaskResult.Invalid("This PCAR has already been submitted for approval");
 
+            if (response?.IsComplete != true || targetDate == default) return TaskResult.Invalid("Complete the response decisions, applicable references and target date");
             if (rca.Trim().Length < 20)
                 return TaskResult.Invalid("Root cause analysis must contain at least 20 characters");
             if (string.IsNullOrWhiteSpace(correction) || string.IsNullOrWhiteSpace(preventiveActions))
@@ -642,6 +684,14 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
                     return TaskResult.Invalid("Upload the corrected file for the linked document before submitting this PCAR");
             } */
 
+            task.SimilarElsewhere = response.SimilarElsewhere;
+            task.SimilarWhere = response.SimilarElsewhere == true ? response.SimilarWhere?.Trim() : null;
+            task.RiskUpdate = response.RiskUpdate;
+            task.RiskReference = response.RiskReference?.Trim();
+            task.QmsChangeNeeded = response.QmsChangeNeeded;
+            task.QmsChangeReference = response.QmsChangeNeeded == true ? response.QmsChangeReference?.Trim() : null;
+            task.SubmittedById = userId;
+            task.SubmittedAt = DateTime.UtcNow;
             task.RcaText = rca.Trim();
             task.CorrectionText = correction.Trim();
             task.PreventiveActions = preventiveActions.Trim();
@@ -653,15 +703,9 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
             task.CompletedAt = null;
             task.UpdatedAt = DateTime.UtcNow;
 
-            context.Tasks.Update(task);
+            StagePcarChange(task, userId, AuditActions.PCAR_SUBMITTED);
             await context.SaveChangesAsync();
-
-            await auditService.LogAsync(userId, AuditActions.PCAR_SUBMITTED, new
-            {
-                task.TaskId, task.Title, task.DocumentId, task.FindingNumber,
-                EvidenceCount = await context.TaskAttachments.CountAsync(attachment => attachment.TaskId == taskId),
-                SubmittedAt = task.UpdatedAt,
-            });
+            await transaction.CommitAsync();
             await notificationService.NotifyPcarVerifiersAsync(userId, task.TaskId,
                 "PCAR evidence submitted for verification", task.Title);
 
@@ -683,7 +727,7 @@ public class TaskService(DmsContext context, AuditService auditService, Notifica
             var today = DateTime.Now.Date;
 
             var overdue = await context.Tasks
-                .Where(t => t.DueDate.HasValue && t.DueDate < today && t.Status != "completed")
+                .Where(t => t.DueDate.HasValue && t.DueDate < today && t.Status != "completed" && t.Status != "done" && t.Status != "cancelled")
                 .OrderBy(t => t.DueDate)
                 .Take(limit)
                 .Select(t => new

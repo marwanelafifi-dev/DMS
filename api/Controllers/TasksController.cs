@@ -168,6 +168,21 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
                     task.AuditStandard,
                     task.AuditCycleId,
                     task.AuditRecordId,
+                    task.SourceType,
+                    task.SourceReference,
+                    task.DepartmentFolderId,
+                    DepartmentFolderName = task.DepartmentFolderId.HasValue ? await context.Folders.Where(f => f.FolderId == task.DepartmentFolderId).Select(f => f.Name).FirstOrDefaultAsync() : null,
+                    task.SimilarElsewhere,
+                    task.SimilarWhere,
+                    task.RiskUpdate,
+                    task.RiskReference,
+                    task.QmsChangeNeeded,
+                    task.QmsChangeReference,
+                    task.SubmittedById,
+                    task.SubmittedAt,
+                    task.CancelReason,
+                    task.CancelledById,
+                    task.CancelledAt,
                     task.RiskSeverity,
                     AssignedTo = task.AssignedTo == null ? null : new { task.AssignedTo.UserId, task.AssignedTo.FullName, task.AssignedTo.Email },
                     AssignedToGroup = task.AssignedToGroup == null ? null : new { task.AssignedToGroup.GroupId, task.AssignedToGroup.Name },
@@ -317,7 +332,7 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
             .ToListAsync())
             .GroupBy(member => member.GroupId)
             .ToDictionary(group => group.Key, group => group.Select(member => member.UserId).ToList());
-        var linkedResources = task.DocumentId.HasValue || task.FolderId.HasValue
+        var linkedResources = task.DepartmentFolderId.HasValue || task.DocumentId.HasValue || task.FolderId.HasValue
             || await context.TaskDocumentLinks.AnyAsync(link => link.TaskId == task.TaskId)
             || await context.TaskFolderLinks.AnyAsync(link => link.TaskId == task.TaskId);
         var eligibleGroups = canUseFullDirectory
@@ -350,7 +365,7 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
         {
             var userId = GetCurrentUserId();
             var role = await GetPageAccessRoleAsync(context, userId);
-            var result = await taskService.SubmitPcarAsync(id, userId, req.Rca ?? "", req.Correction ?? "", req.PreventiveActions ?? "", req.TargetDate, req.Tags, role?.CanManageAllTasks == true);
+            var result = await taskService.SubmitPcarAsync(id, userId, req.Rca ?? "", req.Correction ?? "", req.PreventiveActions ?? "", req.TargetDate, req.Tags, role?.CanManageAllTasks == true, req.Response);
 
             if (!result.Success)
             {
@@ -389,7 +404,7 @@ public class TasksController(DmsContext context, TaskService taskService, MinioS
             if (pageAccessRole?.CanCreateTasks != true && pageAccessRole?.CanManageAllTasks != true)
                 return StatusCode(403, new { success = false, error = "You do not have permission to create and assign tasks" });
 
-            if (string.Equals(req.TaskType, "pcar", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(req.TaskType?.Trim(), "pcar", StringComparison.OrdinalIgnoreCase))
                 return BadRequest(new { success = false, error = "Create audit PCAR findings through the PCAR endpoint" });
 
             // Tasks aren't folder-scoped, so there's no per-folder grant to
@@ -682,11 +697,16 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
                 return BadRequest(new { success = false, error = "PCAR title is required" });
             if (req.AssignedToId.HasValue == req.AssignedToGroupId.HasValue)
                 return BadRequest(new { success = false, error = "Assign the PCAR to exactly one user or group" });
-            if (!req.AuditRecordId.HasValue)
+            var source = req.SourceType ?? "audit";
+            if (!PcarComplianceRules.Sources.Contains(source)) return BadRequest(new { error = "Select a valid source" });
+            var auditRequired = source is "audit" or "management_review";
+            if (auditRequired && !req.AuditRecordId.HasValue)
                 return BadRequest(new { success = false, error = "Select the audit record that raised this PCAR" });
-            var selectedAuditRecord = await context.AuditRecords.AsNoTracking().FirstOrDefaultAsync(a => a.AuditRecordId == req.AuditRecordId.Value);
-            if (selectedAuditRecord == null) return BadRequest(new { success = false, error = "The selected audit record was not found" });
+            var selectedAuditRecord = await context.AuditRecords.AsNoTracking().FirstOrDefaultAsync(a => a.AuditRecordId == req.AuditRecordId);
+            if ((req.AuditRecordId.HasValue && selectedAuditRecord == null) || (source == "management_review" && selectedAuditRecord?.AuditType != "management_review")) return BadRequest(new { success = false, error = "The selected audit record was not found" });
 
+            if (selectedAuditRecord == null && req.AuditCycleId.HasValue && !await context.AuditCycles.AnyAsync(c => c.AuditCycleId == req.AuditCycleId && c.Standard == req.AuditStandard))
+                return BadRequest(new { error = "Select an audit cycle matching the ISO standard" });
             var userId = GetCurrentUserId();
             var role = await GetPageAccessRoleAsync(context, userId);
             if (role?.CanCreatePcars != true)
@@ -705,7 +725,7 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             if (req.FolderId.HasValue)
                 folderIds.Add(req.FolderId.Value);
             folderIds = folderIds.Distinct().ToList();
-            if (!PcarComplianceRules.HasRequiredScope(documentIds, folderIds))
+            if (auditRequired && !PcarComplianceRules.HasRequiredScope(documentIds, folderIds))
                 return BadRequest(new { success = false, error = "A PCAR must be linked to at least one released file or folder" });
 
             var releasedDocumentIds = await context.Documents
@@ -719,6 +739,15 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             if (existingFolderCount != folderIds.Count)
                 return BadRequest(new { success = false, error = "One or more linked folders could not be found" });
 
+            if (folderIds.Count == 0 && documentIds.Count == 0 && !await (from dept in context.Folders
+                join procedures in context.Folders on dept.ParentFolderId equals procedures.FolderId
+                join qms in context.Folders on procedures.ParentFolderId equals qms.FolderId
+                join corporate in context.Folders on qms.ParentFolderId equals corporate.FolderId
+                where dept.FolderId == req.DepartmentFolderId && dept.DeletedAt == null && procedures.Name.ToLower() == "procedures"
+                    && qms.Name.ToLower() == "qms" && corporate.Name.ToLower() == "corporate" && corporate.ParentFolderId == null
+                select dept.FolderId).AnyAsync())
+                return BadRequest(new { error = "Select a department for an unlinked finding" });
+            await using var transaction = await context.Database.BeginTransactionAsync();
             Guid? primaryDocumentId = req.DocumentId ?? documentIds.Select(id => (Guid?)id).FirstOrDefault();
             Guid? primaryFolderId = req.FolderId ?? folderIds.Select(id => (Guid?)id).FirstOrDefault();
 
@@ -740,15 +769,20 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             finding.FindingSeverity = req.FindingSeverity?.Trim().ToLowerInvariant();
             finding.StandardClause = req.StandardClause?.Trim();
             finding.AuditorNotes = req.AuditorNotes?.Trim();
-            finding.AuditRecordId = selectedAuditRecord.AuditRecordId;
-            finding.AuditStandard = selectedAuditRecord.Standard;
-            finding.AuditCycleId = selectedAuditRecord.AuditCycleId;
-            finding.AuditReference = selectedAuditRecord.Title;
-            finding.AuditDate = selectedAuditRecord.AuditDate;
+            finding.SourceType = source;
+            finding.SourceReference = req.SourceReference?.Trim();
+            finding.DepartmentFolderId = folderIds.Count == 0 && documentIds.Count == 0 ? req.DepartmentFolderId : null;
+            finding.AuditRecordId = selectedAuditRecord?.AuditRecordId;
+            finding.AuditStandard = selectedAuditRecord?.Standard ?? req.AuditStandard;
+            finding.AuditCycleId = selectedAuditRecord?.AuditCycleId ?? req.AuditCycleId;
+            finding.AuditReference = selectedAuditRecord?.Title;
+            finding.AuditDate = selectedAuditRecord?.AuditDate;
             await context.SaveChangesAsync();
             var task = await context.Tasks.AsNoTracking().FirstAsync(t => t.TaskId == result.ResourceId!.Value);
+            auditService.StageEntry(userId, "PCAR_RAISED", new { task.TaskId, task.FindingNumber, Changes = AuditService.BuildChanges(("Status", null, "open")) });
+            await context.SaveChangesAsync();
+            await transaction.CommitAsync();
             await NotifyTaskAssignmentAsync(task, userId, "New audit PCAR assigned to you", "New audit PCAR assigned to your group");
-            await auditService.LogAsync(userId, "PCAR_RAISED", new { task.TaskId, task.DocumentId, task.Title });
             return CreatedAtAction(nameof(GetTask), new { id = task.TaskId }, new { success = true, data = result.Data });
         }
         catch (Exception ex)
@@ -764,9 +798,13 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
     {
         var userId = GetCurrentUserId(); var role = await GetPageAccessRoleAsync(context, userId);
         if (!PcarComplianceRules.CanVerify(role?.CanVerifyPcars == true)) return StatusCode(403, new { success = false, error = "Your role cannot verify PCAR findings" });
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await taskService.LockTaskAsync(id);
         var task = await context.Tasks.FirstOrDefaultAsync(t => t.TaskId == id && t.TaskType == "pcar");
         if (task == null) return NotFound(new { success = false, error = "PCAR not found" });
         if (task.Status != "submitted") return BadRequest(new { success = false, error = "This PCAR is not awaiting verification" });
+        if (!task.SubmittedById.HasValue || task.SubmittedById == userId || await taskService.IsAssigneeAsync(task, userId)) return StatusCode(403, new { error = "Independent verification requires a known submitter and a different verifier from the submitter and assignee" });
+        if (!await context.TaskAttachments.AnyAsync(a => a.TaskId == id)) return BadRequest(new { error = "Evidence is required at verification" });
         if (!PcarComplianceRules.HasRequiredReturnNotes(req.Approve, req.Notes)) return BadRequest(new { success = false, error = "Return notes are required so the assignee knows what to revise" });
         var effectiveness = req.Effectiveness?.Trim().ToLowerInvariant();
         if (effectiveness is not ("effective" or "ineffective")) return BadRequest(new { success = false, error = "Select whether the corrective action is effective or ineffective" });
@@ -774,16 +812,12 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             return BadRequest(new { success = false, error = req.Approve ? "Only an effective corrective action can be approved and closed" : "A returned PCAR must be marked ineffective" });
         task.QaReviewNotes = req.Notes?.Trim(); task.EffectivenessResult = effectiveness; task.QaReviewedById = userId; task.QaReviewedAt = DateTime.UtcNow; task.UpdatedAt = DateTime.UtcNow;
         if (req.Approve) { task.Status = "completed"; task.CompletedById = userId; task.CompletedAt = DateTime.UtcNow; } else task.Status = "open";
-        try { await context.SaveChangesAsync(); }
+        taskService.StagePcarChange(task, userId, req.Approve ? PCAR_APPROVED : PCAR_REJECTED);
+        try { await context.SaveChangesAsync(); await transaction.CommitAsync(); }
         catch (DbUpdateConcurrencyException)
         {
             return Conflict(new { success = false, error = "This PCAR changed. Reload it before verifying it." });
         }
-        await auditService.LogAsync(userId, req.Approve ? PCAR_APPROVED : PCAR_REJECTED, new
-        {
-            task.TaskId, task.FindingNumber, task.Title, Decision = req.Approve ? "approved" : "returned",
-            task.EffectivenessResult, task.QaReviewNotes, VerifiedAt = task.QaReviewedAt,
-        });
         await notificationService.NotifyTaskAssigneesAsync(userId, task.TaskId,
             req.Approve ? "PCAR approved and closed" : "PCAR returned for revision",
             req.Approve ? $"Effectiveness: {effectiveness}" : task.QaReviewNotes);
@@ -825,6 +859,8 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
     {
         try
         {
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            await taskService.LockTaskAsync(id);
             var userId = GetCurrentUserId();
             var task = await context.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.TaskId == id);
             if (task == null)
@@ -850,7 +886,7 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
                 var touchesFieldsOtherThanDescription = req.Title != null || req.DueDate.HasValue
                     || req.RiskSeverity != null || req.Status != null || req.RcaText != null
                     || req.CorrectionText != null || req.PreventiveActions != null || req.TaskType != null
-                    || req.Tags != null;
+                    || req.Tags != null || req.AuditStage != null;
                 if (touchesFieldsOtherThanDescription || (!isReassigning && req.Description == null))
                     return StatusCode(403, new { success = false, error = "You do not have permission to manage this task" });
 
@@ -872,13 +908,13 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
                 if (!allowedToReassign)
                     return StatusCode(403, new { success = false, error = "You do not have permission to reassign tasks" });
                 var canUseFullDirectory = pageAccessRole?.CanManageAllTasks == true || pageAccessRole?.CanViewAllTasks == true;
-                if (canManageTask && !canUseFullDirectory
+                if ((canManageTask || task.TaskType == "pcar") && !canUseFullDirectory
                     && !await taskService.CanAssignToTaskScopeAsync(task, userId, req.AssignedToId, req.AssignedToGroupId))
                     return BadRequest(new { success = false, error = "The new assignee must already have access to every file and folder linked to this task" });
             }
 
             var result = await taskService.UpdateTaskAsync(
-                id,
+                id, userId,
                 req.Title,
                 req.Description,
                 req.DueDate,
@@ -902,12 +938,21 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
                 };
             }
 
+            await transaction.CommitAsync();
             if (result.AssignmentChanged)
             {
                 // Use the task saved by this request, even if a later request
                 // has already reassigned it again.
                 var reassignedTask = context.Tasks.Local.Single(t => t.TaskId == id);
                 await auditService.LogAsync(userId, TASK_REASSIGNED, new { TaskId = id, req.AssignedToId, req.AssignedToGroupId });
+                if (task.TaskType == "pcar")
+                {
+                    var former = task.AssignedToId.HasValue ? new List<Guid> { task.AssignedToId.Value } : await taskService.GetGroupMemberIdsAsync(task.AssignedToGroupId!.Value);
+                    var current = reassignedTask.AssignedToId.HasValue ? new List<Guid> { reassignedTask.AssignedToId.Value } : await taskService.GetGroupMemberIdsAsync(reassignedTask.AssignedToGroupId!.Value);
+                    foreach (var previous in former.Except(current))
+                        await notificationService.NotifyAsync(previous, userId, "PCAR reassigned from you", task.FindingNumber, taskId: id, includeActor: true, sendEmail: false,
+                            deliveryAudit: new EmailDeliveryAudit(userId, "pcar_reassigned_from", previous, id));
+                }
                 await NotifyTaskAssignmentAsync(reassignedTask, userId, "A task was reassigned to you", "A task was reassigned to your group");
             }
 
@@ -926,24 +971,59 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
     // are still 'open' — once a task has been submitted, is in progress, or
     // completed, it's already real corrective-action/audit history and
     // should never just disappear; reassign or let it run its course instead.
+    [HttpPost("{id}/cancel-pcar")]
+    public async Task<ActionResult<object>> CancelPcar(Guid id, PcarReasonRequest req)
+    {
+        var actor = GetCurrentUserId();
+        if ((await GetPageAccessRoleAsync(context, actor))?.CanCancelPcars != true) return StatusCode(403, new { success = false, error = "Cancellation permission required" });
+        if (string.IsNullOrWhiteSpace(req.Reason)) return BadRequest(new { error = "Cancellation reason is required" });
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        await taskService.LockTaskAsync(id);
+        var task = await context.Tasks.SingleOrDefaultAsync(t => t.TaskId == id && t.TaskType == "pcar");
+        if (task == null) return NotFound();
+        if (task.Status is not ("open" or "in_progress" or "submitted")) return Conflict(new { error = "Only active PCARs can be cancelled" });
+        task.Status = "cancelled";
+        task.CancelReason = req.Reason.Trim();
+        task.CancelledById = actor;
+        task.UpdatedAt = DateTime.UtcNow;
+        task.CancelledAt = task.UpdatedAt;
+        taskService.StagePcarChange(task, actor, "PCAR_CANCELLED", task.CancelReason);
+        await context.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return Ok(new { success = true });
+    }
+
     [HttpDelete("{id}")]
-    public async Task<ActionResult<object>> DeleteTask(Guid id)
+    public async Task<ActionResult<object>> DeleteTask(Guid id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PcarReasonRequest? request = null)
     {
         try
         {
             var userId = GetCurrentUserId();
             var pageAccessRole = await GetPageAccessRoleAsync(context, userId);
-            if (pageAccessRole?.CanDeleteTasks != true)
-                return StatusCode(403, new { success = false, error = "You do not have permission to delete tasks" });
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            await taskService.LockTaskAsync(id);
 
             var task = await context.Tasks.FirstOrDefaultAsync(t => t.TaskId == id);
             if (task == null)
                 return NotFound(new { success = false, error = "Task not found" });
 
+            if (task.TaskType == "pcar")
+            {
+                if (pageAccessRole?.Role != "Full Access") return StatusCode(403, new { success = false, error = "Full Access required" });
+                if (string.IsNullOrWhiteSpace(request?.Reason)) return BadRequest(new { error = "Permanent deletion reason is required" });
+                if (task.SubmittedAt.HasValue || task.QaReviewedAt.HasValue || task.CompletedAt.HasValue || task.SubmittedById.HasValue || task.QaReviewedById.HasValue || task.EffectivenessResult != null ||
+                    await context.AuditTrails.AnyAsync(e => (e.Action == PCAR_SUBMITTED || e.Action == PCAR_REJECTED || e.Action == PCAR_APPROVED) && e.Metadata != null && e.Metadata.RootElement.GetProperty("TaskId").GetString() == id.ToString()))
+                    return Conflict(new { error = "Previously submitted PCARs must be retained" });
+            }
+            else if (pageAccessRole?.CanDeleteTasks != true) return StatusCode(403, new { success = false, error = "Task deletion permission required" });
             if (task.Status != "open")
                 return BadRequest(new { success = false, error = "Only open tasks can be deleted — this one has already been submitted, is in progress, or is completed" });
 
             var attachments = await context.TaskAttachments.Where(a => a.TaskId == id).ToListAsync();
+            auditService.StageEntry(userId, TASK_DELETED, new { TaskId = id, task.Title, task.FindingNumber, Reason = request?.Reason?.Trim() });
+            context.Tasks.Remove(task);
+            await context.SaveChangesAsync();
+            await transaction.CommitAsync();
             foreach (var attachment in attachments)
             {
                 try
@@ -956,10 +1036,7 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
                 }
             }
 
-            context.Tasks.Remove(task);
-            await context.SaveChangesAsync();
 
-            await auditService.LogAsync(userId, TASK_DELETED, new { TaskId = id, task.Title });
 
             logger.LogInformation("Deleted task {TaskId}", id);
 
@@ -973,6 +1050,28 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
     }
 
     // GET /api/tasks/overdue — overdue tasks
+    [HttpGet("pcar/export/{format}")]
+    public async Task<IActionResult> ExportPcars(string format, [FromQuery] TaskRegisterFilters filters, [FromQuery] string? status)
+    {
+        var actor = GetCurrentUserId();
+        var role = await GetPageAccessRoleAsync(context, actor);
+        if (role?.CanViewPcar != true) return StatusCode(403, new { success = false, error = "Register access required" });
+        if (format is not ("xlsx" or "pdf")) return BadRequest();
+        var today = DateTime.UtcNow.Date;
+        var records = await taskService.GetPcarRegister(actor, CanViewAllTasks(role), filters, status)
+            .Select(t => new { t.FindingNumber, t.Title, t.FindingSeverity, t.SourceType, t.AuditReference, t.StandardClause,
+                Owner = t.AssignedTo != null ? t.AssignedTo.FullName : t.AssignedToGroup!.Name,
+                t.CreatedAt, t.DueDate, t.Status, t.SubmittedAt,
+                Verifier = context.Users.Where(u => u.UserId == t.QaReviewedById).Select(u => u.FullName).FirstOrDefault(),
+                t.EffectivenessResult, t.CompletedAt, Overdue = t.DueDate < today && t.Status != "completed" && t.Status != "done" && t.Status != "cancelled" }).ToListAsync();
+        var rows = records.Select(t => new string?[] { t.FindingNumber, t.Title, t.FindingSeverity, t.SourceType, t.AuditReference,
+            t.StandardClause, t.Owner, t.CreatedAt.ToString("yyyy-MM-dd"), t.DueDate?.ToString("yyyy-MM-dd"), t.Status,
+            t.SubmittedAt?.ToString("yyyy-MM-dd"), t.Verifier, t.EffectivenessResult, t.CompletedAt?.ToString("yyyy-MM-dd"), t.Overdue ? "Yes" : "No" }).ToList();
+        return format == "xlsx"
+            ? File(PcarRegisterExport.Excel(rows), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "PCAR-register.xlsx")
+            : File(PcarRegisterExport.Pdf(rows), "application/pdf", "PCAR-register.pdf");
+    }
+
     [HttpGet("overdue/list")]
     public async Task<ActionResult<object>> GetOverdueTasks([FromQuery] int limit = 100)
     {
@@ -1060,6 +1159,7 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             if (!await taskService.CanManageTaskAsync(task, userId, role?.CanManageAllTasks == true))
                 return StatusCode(403, new { success = false, error = "Only the assignee, linked-folder owner, or linked-folder manager can resubmit this task" });
 
+            if (task.TaskType == "pcar") return BadRequest(new { error = "Use the PCAR workflow" });
             if (task.ApprovalId == null || task.DocumentId == null)
                 return BadRequest(new { success = false, error = "This task is not linked to an approval workflow" });
 
@@ -1168,10 +1268,13 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             if (file == null || file.Length == 0)
                 return BadRequest(new { success = false, error = "File is required" });
 
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            await taskService.LockTaskAsync(id);
             var task = await context.Tasks.FirstOrDefaultAsync(t => t.TaskId == id);
             if (task == null)
                 return NotFound(new { success = false, error = "Task not found" });
 
+            if (task.TaskType == "pcar" && task.Status is "submitted" or "completed" or "done" or "cancelled") return Conflict(new { error = "Evidence is locked for this PCAR" });
             var userId = GetCurrentUserId();
             var role = await GetPageAccessRoleAsync(context, userId);
             if (!await taskService.CanManageTaskAsync(task, userId, role?.CanManageAllTasks == true))
@@ -1195,6 +1298,7 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             await context.SaveChangesAsync();
 
             await auditService.LogAsync(userId, TASK_ATTACHMENT_UPLOADED, new { TaskId = id, attachment.AttachmentId, attachment.FileName });
+            await transaction.CommitAsync();
 
             return Ok(new
             {
@@ -1280,8 +1384,11 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             var attachment = await context.TaskAttachments.FirstOrDefaultAsync(a => a.AttachmentId == attachmentId && a.TaskId == id);
             if (attachment == null)
                 return NotFound(new { success = false, error = "Attachment not found" });
+            await using var transaction = await context.Database.BeginTransactionAsync();
+            await taskService.LockTaskAsync(id);
             var task = await context.Tasks.AsNoTracking().FirstOrDefaultAsync(item => item.TaskId == id);
             if (task == null) return NotFound(new { success = false, error = "Task not found" });
+            if (task.TaskType == "pcar" && task.Status is "submitted" or "completed" or "done" or "cancelled") return Conflict(new { error = "Evidence is locked for this PCAR" });
             var userId = GetCurrentUserId();
             var role = await GetPageAccessRoleAsync(context, userId);
             if (!await taskService.CanManageTaskAsync(task, userId, role?.CanManageAllTasks == true))
@@ -1300,6 +1407,7 @@ Review QMS procedures,Review all applicable QMS procedures,Review,Medium,2026-12
             await context.SaveChangesAsync();
 
             await auditService.LogAsync(userId, TASK_ATTACHMENT_DELETED, new { TaskId = id, AttachmentId = attachmentId, attachment.FileName });
+            await transaction.CommitAsync();
 
             return Ok(new { success = true, message = "Attachment deleted" });
         }
@@ -1331,10 +1439,11 @@ public record CreateTaskRequest(
     string? AuditStandard = null,
     Guid? AuditCycleId = null,
     Guid? AuditRecordId = null,
-    Guid[]? DocumentIds = null, Guid[]? FolderIds = null, Guid? DirectManagerId = null
+    Guid[]? DocumentIds = null, Guid[]? FolderIds = null, Guid? DirectManagerId = null, string? SourceType = null, string? SourceReference = null, Guid? DepartmentFolderId = null
 );
 
-public record SubmitPcarRequest(string? Rca, string? Correction, string? PreventiveActions, DateTime TargetDate, string[]? Tags = null);
+public record SubmitPcarRequest(string? Rca, string? Correction, string? PreventiveActions, DateTime TargetDate, string[]? Tags = null, PcarResponse? Response = null);
+public record PcarReasonRequest(string? Reason);
 public record VerifyPcarRequest(bool Approve, string? Notes = null, string? Effectiveness = null);
 
 public record UpdateTaskRequest(

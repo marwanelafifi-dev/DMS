@@ -19,6 +19,20 @@ public class DmsTask
     public string? FindingNumber { get; set; }
     public string? FindingSeverity { get; set; }
     public string? StandardClause { get; set; }
+    public string? SourceType { get; set; }
+    public string? SourceReference { get; set; }
+    public Guid? DepartmentFolderId { get; set; }
+    public bool? SimilarElsewhere { get; set; }
+    public string? SimilarWhere { get; set; }
+    public string? RiskUpdate { get; set; }
+    public string? RiskReference { get; set; }
+    public bool? QmsChangeNeeded { get; set; }
+    public string? QmsChangeReference { get; set; }
+    public Guid? SubmittedById { get; set; }
+    public DateTime? SubmittedAt { get; set; }
+    public string? CancelReason { get; set; }
+    public Guid? CancelledById { get; set; }
+    public DateTime? CancelledAt { get; set; }
     public string? AuditorNotes { get; set; }
     // Identifies the specific internal/external audit programme that raised a
     // PCAR, keeping unrelated findings out of a surveillance report.

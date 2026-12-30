@@ -5,6 +5,18 @@ namespace DMS.Api.Tests;
 
 public class PcarComplianceRulesTests
 {
+    [Theory]
+    [InlineData(true, "", "updated", "R1", false, null, false)]
+    [InlineData(true, "Line 2", "updated", "R1", true, "", false)]
+    [InlineData(false, null, "updated", "", false, null, false)]
+    [InlineData(false, null, "not_needed", null, false, null, true)]
+    [InlineData(true, "Line 2", "updated", "R1", true, "CR1", true)]
+    public void Submission_requires_decisions_and_conditional_references(bool similar, string? where, string risk,
+        string? reference, bool qms, string? change, bool expected)
+    {
+        Assert.Equal(expected, new PcarResponse(similar, where, risk, reference, qms, change).IsComplete);
+    }
+
     [Fact]
     public void Scope_requires_at_least_one_linked_file_or_folder()
     {

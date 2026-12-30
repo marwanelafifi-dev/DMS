@@ -178,6 +178,19 @@ export interface Task {
   taskType: 'task' | 'review' | 'correction' | 'rca' | 'audit_action' | 'other' | 'pcar';
   auditStage?: 'preparation' | 'internal_audit' | 'external_audit';
   taskNumber?: string;
+  sourceType?: string;
+  sourceReference?: string;
+  departmentFolderId?: string;
+  departmentFolderName?: string;
+  submittedAt?: string;
+  submittedById?: string;
+  cancelReason?: string;
+  similarElsewhere?: boolean;
+  similarWhere?: string;
+  riskUpdate?: string;
+  riskReference?: string;
+  qmsChangeNeeded?: boolean;
+  qmsChangeReference?: string;
   findingNumber?: string;
   findingSeverity?: 'observation' | 'minor_ncr' | 'major_ncr';
   standardClause?: string;
@@ -208,7 +221,7 @@ export interface Task {
   assignedToGroupMemberIds?: string[];
   assignedBy: string;
   assignedByUser?: User;
-  status: 'open' | 'in_progress' | 'submitted' | 'done' | 'completed';
+  status: 'open' | 'in_progress' | 'submitted' | 'done' | 'completed' | 'cancelled';
   // Resource-scoped task authority supplied by the API for the signed-in
   // user. True for the assignee or a linked-folder owner/manager.
   canManage?: boolean;

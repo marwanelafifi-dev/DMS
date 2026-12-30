@@ -26,6 +26,7 @@ interface QueueDocument {
 }
 
 interface LinkedTask {
+  findingNumber?: string;
   taskId: string;
   taskNumber?: string | null;
   title: string;
@@ -556,7 +557,7 @@ function ApprovalQueueTable({
                     <div className="mt-1 flex items-center gap-1 text-[11px] text-[#b96a08] dark:text-amber-300">
                       <AlertCircle className="h-3 w-3 flex-shrink-0" />
                       <span className="truncate" title={`Task ${approval.linkedTask.taskNumber ?? approval.linkedTask.taskId}: ${approval.linkedTask.title} — assigned to ${approval.linkedTask.assigneeName ?? 'Unassigned'}`}>
-                        {approval.linkedTask.taskNumber ?? 'Task'}: {approval.linkedTask.title} — assigned to {approval.linkedTask.assigneeName ?? 'Unassigned'}
+                        {approval.linkedTask.findingNumber ?? approval.linkedTask.taskNumber ?? 'Task'}: {approval.linkedTask.title} — assigned to {approval.linkedTask.assigneeName ?? 'Unassigned'}
                       </span>
                     </div>
                   )}
@@ -584,7 +585,7 @@ function ApprovalQueueTable({
                     </button>
                     <button
                       type="button"
-                      disabled={approval.blocked}
+                      disabled={approval.blocked && !approval.linkedTask?.findingNumber}
                       title={approval.blocked ? `Blocked — open task "${approval.linkedTask?.title}" must be completed first` : undefined}
                       onClick={() => onAction(approval.approvalId, doc.documentId)}
                       className={`rounded-[4px] px-3 py-1.5 text-sm font-medium text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3f8bca] ${

@@ -199,12 +199,12 @@ export function Dashboard() {
   };
   const today = new Date();
   const localToday = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  const isOverdue = (task: Task) => task.status !== 'done' && task.status !== 'completed' && Boolean(task.dueDate) && task.dueDate.slice(0, 10) < localToday;
+  const isOverdue = (task: Task) => task.status !== 'done' && task.status !== 'completed' && task.status !== 'cancelled' && Boolean(task.dueDate) && task.dueDate.slice(0, 10) < localToday;
 
   const myTasks = tasks.filter((t) => t.assignedTo === currentUserId || (t.assignedToGroupId && t.assignedToGroupMemberIds?.includes(currentUserId)));
   const myNormalTasks = myTasks.filter((task) => task.taskType !== 'pcar');
   const myPcars = myTasks.filter((task) => task.taskType === 'pcar');
-  const isClosedWorkItem = (task: Task) => task.status === 'done' || task.status === 'completed';
+  const isClosedWorkItem = (task: Task) => task.status === 'done' || task.status === 'completed' || task.status === 'cancelled';
   const openPcars = myPcars.filter((task) => !isClosedWorkItem(task)).length;
   const overduePcars = myPcars.filter((task) => {
     return isOverdue(task);

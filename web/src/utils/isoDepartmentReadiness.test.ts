@@ -14,6 +14,13 @@ const requirement = (id: string, departmentFolderId: string, departmentFolderNam
 });
 
 describe('department audit readiness', () => {
+  it('counts unlinked open findings under their selected department without an active cycle', () => {
+    const fields: Partial<Task> = { taskType: 'pcar', departmentFolderId: 'quality', departmentFolderName: 'Quality' };
+    const result = buildDepartmentReadiness([], [task('open', fields), task('cancelled', { ...fields, status: 'cancelled' })], [], [], 'ISO 9001:2015', null, [], [], true);
+    expect(result.departments.map(d => [d.name, d.pcarCount])).toEqual([['Quality', 1]]);
+    expect(result.departments[0].departmentPcars.map(p => p.taskId)).toEqual(['open']);
+  });
+
   it('groups by covered folder, allowing one user to handle several departments and managers to appear', () => {
     const result = buildDepartmentReadiness(
       [user('tamer', 'Tamer', 'Information Technology'), user('marwan', 'Marwan', 'Management'), user('sales', 'Sales Lead', 'Commercial')],
