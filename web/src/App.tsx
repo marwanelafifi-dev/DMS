@@ -18,6 +18,7 @@ const Tasks = lazy(() => import('./components/pages/Tasks').then((module) => ({ 
 const HistoricalPcarPage = lazy(() => import('./components/pages/HistoricalPcarPage').then((module) => ({ default: module.HistoricalPcarPage })));
 const Approvals = lazy(() => import('./components/pages/Approvals').then((module) => ({ default: module.Approvals })));
 const Reminders = lazy(() => import('./components/pages/Reminders').then((module) => ({ default: module.Reminders })));
+const ChangeRequests = lazy(() => import('./components/pages/ChangeRequests').then(m => ({default: m.ChangeRequests})));
 const TaskReminderPolicy = lazy(() => import('./components/pages/TaskReminderPolicy').then((module) => ({ default: module.TaskReminderPolicy })));
 const SendAnnouncement = lazy(() => import('./components/pages/SendAnnouncement').then((module) => ({ default: module.SendAnnouncement })));
 const Search = lazy(() => import('./components/pages/Search').then((module) => ({ default: module.Search })));
@@ -80,6 +81,7 @@ function RequirePageAccess({ flag }: { flag: keyof PageAccessRoleFlags }) {
     );
   }
 
+  if (flag === 'canViewDashboard' && !access.canViewDashboard && access.canApproveMajorChanges) return <Navigate to="/changes" replace />;
   if (!access[flag]) return <AccessDeniedPage />;
 
   return <Outlet />;
@@ -99,6 +101,8 @@ function App() {
                 remounts on every navigation the way it did when each route
                 below wrapped its own separate <MainLayout> instance. */}
             <Route element={<MainLayout />}>
+              <Route path="/changes" element={<ChangeRequests />} />
+              <Route path="/changes/:id" element={<ChangeRequests />} />
               <Route element={<RequirePageAccess flag="canViewDashboard" />}>
                 <Route path="/" element={<Dashboard />} />
               </Route>

@@ -42,6 +42,7 @@ const navItems: Array<{ label: string; path: string; icon: typeof LayoutDashboar
   { label: 'ISO 27001 Workspace', path: '/iso27001-readiness', icon: Shield, visibleWhen: 'canViewIso27001Workspace' },
   { label: 'Document Library', path: '/documents', icon: Folder, visibleWhen: 'canViewDocumentLibrary' },
   { label: 'Approvals', path: '/approvals', icon: ClipboardCheck, visibleWhen: 'canViewApprovals' },
+  { label: 'Change Requests', path: '/changes', icon: ClipboardCheck, visibleWhen: 'canCreateChangeRequests' },
   { label: 'Tasks (Internal Use)', path: '/tasks', icon: ClipboardCheck, visibleWhen: 'canViewTasks' },
   { label: 'PCAR (Auditor Findings)', path: '/pcars', icon: FileWarning, visibleWhen: 'canViewPcar' },
   { label: 'Reminders', path: '/reminders', icon: BellRing, visibleWhen: 'canViewReminders' },
@@ -71,7 +72,7 @@ export function Sidebar({ isExpanded = false, onToggleExpand, isCollapsed = fals
   // Besides creating a distracting flash, doing so reveals page names to an
   // account that may not be authorized to know those areas exist.
   const visibleNavItems = pageAccess
-    ? navItems.filter((item) => pageAccess[item.visibleWhen] === true)
+    ? navItems.filter((item) => item.path === '/changes' ? Object.entries(pageAccess).some(([key, enabled]) => enabled === true && (key.endsWith('ChangeRequests') || key.endsWith('Changes'))) : pageAccess[item.visibleWhen] === true)
     : [];
   const canViewAdminPanel = pageAccess?.canViewAdminPanel === true;
   const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/settings');

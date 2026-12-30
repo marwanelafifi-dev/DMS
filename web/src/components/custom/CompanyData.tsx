@@ -195,6 +195,8 @@ function DropdownListCard({ listKey, title, description, icon: Icon }: { listKey
   );
 }
 
+import { ChangeDepartmentHeads } from '../changes/ChangeConnections';
+
 export function CompanyData() {
   return (
     <div className="space-y-5">
@@ -204,6 +206,7 @@ export function CompanyData() {
       </div>
       <p className="text-xs text-[#718198]">Import supports <strong>.csv</strong>, <strong>.xlsx</strong>, or <strong>.xls</strong> — the first column is used as the item name.</p>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <ChangeDepartmentHeads />
         {LIST_DEFS.map((def) => (
           <DropdownListCard key={def.key} listKey={def.key} title={def.title} description={def.description} icon={def.icon} />
         ))}

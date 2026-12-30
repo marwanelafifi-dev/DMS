@@ -79,6 +79,8 @@ function flattenQueueResult(
     .filter((item): item is PendingApprovalItem => item !== null);
 }
 
+import { MyChangeTile } from '../changes/ChangeConnections';
+
 export function Dashboard() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -274,6 +276,7 @@ export function Dashboard() {
         </div>
       )}
 
+      <MyChangeTile />
       <IsoSurveillanceJourney
         openPcars={openPcars}
         overduePcars={overduePcars}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Bell, Save } from 'lucide-react';
 import { Button, Card, CardBody } from '../ui';
 import { useToast } from '../../hooks/useToast';
+import { ChangePolicy } from '../changes/ChangeConnections';
 import { apiClient, type TaskNotificationPolicy, type TaskReminderStage } from '../../utils/api';
 import { usePublishGuideState } from '../page-guide/PageGuideProvider';
 import { featureTargets, type GuideSnapshot } from '../page-guide/guideTypes';
@@ -82,6 +83,7 @@ export function TaskReminderPolicy() {
 
   return (
     <div className="space-y-5">
+      <ChangePolicy />
       <div>
         <h1 className="page-heading">Task &amp; PCAR Reminder Policy</h1>
         <p className="page-subtitle">Set the automatic in-app and email reminder schedule for every new Task and PCAR.</p>

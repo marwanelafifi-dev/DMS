@@ -85,6 +85,14 @@ public class DmsPageAccessRole
     // Independent compliance decision: a role may raise a finding without
     // being able to verify/close it.
     public bool CanVerifyPcars { get; set; }
+    public bool CanCreateChangeRequests { get; set; }
+    public bool CanRaiseChangeRequests { get; set; }
+    public bool CanReviewChangeRequests { get; set; }
+    public bool CanApproveMinorChanges { get; set; }
+    public bool CanApproveMajorChanges { get; set; }
+    public bool CanCloseChangeRequests { get; set; }
+    public bool CanViewAllChangeRequests { get; set; }
+    public bool CanCancelChangeRequests { get; set; }
     public bool CanCancelPcars { get; set; }
     // Independent from CanManageAllTasks — lets a role change an existing
     // task's Assignee (user or group) on ANY task, own or not, without also

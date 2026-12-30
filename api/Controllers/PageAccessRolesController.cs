@@ -96,6 +96,14 @@ public class PageAccessRolesController(DmsContext context, AuditService auditSer
                 CanCreateTasks = req.CanCreateTasks,
                 CanCreatePcars = req.CanCreatePcars,
                 CanVerifyPcars = req.CanVerifyPcars,
+                CanCreateChangeRequests = req.CanCreateChangeRequests,
+                CanRaiseChangeRequests = req.CanRaiseChangeRequests,
+                CanReviewChangeRequests = req.CanReviewChangeRequests,
+                CanApproveMinorChanges = req.CanApproveMinorChanges,
+                CanApproveMajorChanges = req.CanApproveMajorChanges,
+                CanCloseChangeRequests = req.CanCloseChangeRequests,
+                CanViewAllChangeRequests = req.CanViewAllChangeRequests,
+                CanCancelChangeRequests = req.CanCancelChangeRequests,
                 CanCancelPcars = req.CanCancelPcars,
                 CanReassignTasks = req.CanReassignTasks,
                 CanReassignMyTasks = req.CanReassignMyTasks,
@@ -170,6 +178,14 @@ public class PageAccessRolesController(DmsContext context, AuditService auditSer
             entity.CanCreateTasks = req.CanCreateTasks;
             entity.CanCreatePcars = req.CanCreatePcars;
             entity.CanVerifyPcars = req.CanVerifyPcars;
+            entity.CanCreateChangeRequests = req.CanCreateChangeRequests ?? entity.CanCreateChangeRequests;
+            entity.CanRaiseChangeRequests = req.CanRaiseChangeRequests ?? entity.CanRaiseChangeRequests;
+            entity.CanReviewChangeRequests = req.CanReviewChangeRequests ?? entity.CanReviewChangeRequests;
+            entity.CanApproveMinorChanges = req.CanApproveMinorChanges ?? entity.CanApproveMinorChanges;
+            entity.CanApproveMajorChanges = req.CanApproveMajorChanges ?? entity.CanApproveMajorChanges;
+            entity.CanCloseChangeRequests = req.CanCloseChangeRequests ?? entity.CanCloseChangeRequests;
+            entity.CanViewAllChangeRequests = req.CanViewAllChangeRequests ?? entity.CanViewAllChangeRequests;
+            entity.CanCancelChangeRequests = req.CanCancelChangeRequests ?? entity.CanCancelChangeRequests;
             entity.CanCancelPcars = req.CanCancelPcars;
             entity.CanReassignTasks = req.CanReassignTasks;
             entity.CanReassignMyTasks = req.CanReassignMyTasks;
@@ -264,6 +280,14 @@ public class PageAccessRolesController(DmsContext context, AuditService auditSer
                 CanCreateTasks = entity.CanCreateTasks,
                 CanCreatePcars = entity.CanCreatePcars,
                 CanVerifyPcars = entity.CanVerifyPcars,
+                CanCreateChangeRequests = entity.CanCreateChangeRequests,
+                CanRaiseChangeRequests = entity.CanRaiseChangeRequests,
+                CanReviewChangeRequests = entity.CanReviewChangeRequests,
+                CanApproveMinorChanges = entity.CanApproveMinorChanges,
+                CanApproveMajorChanges = entity.CanApproveMajorChanges,
+                CanCloseChangeRequests = entity.CanCloseChangeRequests,
+                CanViewAllChangeRequests = entity.CanViewAllChangeRequests,
+                CanCancelChangeRequests = entity.CanCancelChangeRequests,
                 CanCancelPcars = entity.CanCancelPcars,
                 CanReassignTasks = entity.CanReassignTasks,
                 CanReassignMyTasks = entity.CanReassignMyTasks,
@@ -353,7 +377,7 @@ public record UpdatePageAccessRoleRequest(
     bool CanViewQaStage = true, bool CanViewManagerStage = true, bool CanViewFinalReleaseStage = true, bool CanViewVpApprovalStage = false,
     bool CanApprove = false, bool CanReject = false, bool CanResolveDocumentId = false, bool CanSendAnnouncements = false,
     bool CanDeleteReminders = false, bool CanDeleteDocumentVersions = false, bool CanManageBulkActions = false,
-    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool CanCancelPcars = false, bool CanVerifyPcars = false);
+    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool? CanCreateChangeRequests = null, bool? CanRaiseChangeRequests = null, bool? CanReviewChangeRequests = null, bool? CanApproveMinorChanges = null, bool? CanApproveMajorChanges = null, bool? CanCloseChangeRequests = null, bool? CanViewAllChangeRequests = null, bool? CanCancelChangeRequests = null, bool CanCancelPcars = false, bool CanVerifyPcars = false);
 
 public record RenamePageAccessRoleRequest(string NewRole);
 
@@ -370,4 +394,4 @@ public record CreatePageAccessRoleRequest(
     bool CanViewQaStage = true, bool CanViewManagerStage = true, bool CanViewFinalReleaseStage = true, bool CanViewVpApprovalStage = false,
     bool CanApprove = false, bool CanReject = false, bool CanResolveDocumentId = false, bool CanSendAnnouncements = false,
     bool CanDeleteReminders = false, bool CanDeleteDocumentVersions = false, bool CanManageBulkActions = false,
-    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool CanCancelPcars = false, bool CanVerifyPcars = false);
+    bool CanReindexDocuments = false, bool CanViewTasks = false, bool CanViewAllTasks = false, bool CanCreatePcars = false, bool CanCreateChangeRequests = false, bool CanRaiseChangeRequests = false, bool CanReviewChangeRequests = false, bool CanApproveMinorChanges = false, bool CanApproveMajorChanges = false, bool CanCloseChangeRequests = false, bool CanViewAllChangeRequests = false, bool CanCancelChangeRequests = false, bool CanCancelPcars = false, bool CanVerifyPcars = false);

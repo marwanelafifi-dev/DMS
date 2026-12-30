@@ -5,6 +5,7 @@ export const guideRoutes: GuideRoute[] = [
   { path: '/', key: 'dashboard', title: 'Dashboard', version: 4, access: 'canViewDashboard', available: true },
   { path: '/documents', key: 'documents', title: 'Document Library', version: 3, access: 'canViewDocumentLibrary', available: true },
   { path: '/approvals', key: 'document-workflow', title: 'Approvals', version: 3, access: 'canViewApprovals', available: true },
+  { path: '/changes', key: 'changes', title: 'Change Requests', version: 1, available: true },
   { path: '/tasks', key: 'tasks', title: 'Tasks (Internal Use)', version: 3, access: 'canViewTasks', available: true },
   { path: '/pcars', key: 'pcar', title: 'PCAR (Auditor Findings)', version: 5, access: 'canViewPcar', available: true },
   { path: '/reminders', key: 'reminders', title: 'Reminders', version: 2, access: 'canViewReminders', available: true },
@@ -21,6 +22,7 @@ export const guideRoutes: GuideRoute[] = [
 ];
 
 export function guideRoute(path: string): GuideRoute | undefined {
+  if (path.startsWith('/changes/')) return guideRoutes.find(route => route.key === 'changes');
   // The legacy settings route renders the Users tab by default.
   if (path === '/settings' || path.startsWith('/settings/')) return guideRoutes.find((route) => route.key === 'admin-users');
   return guideRoutes.find((route) => route.path === path);

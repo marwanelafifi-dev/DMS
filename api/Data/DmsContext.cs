@@ -8,6 +8,11 @@ public class DmsContext : DbContext
 {
     public DmsContext(DbContextOptions<DmsContext> options) : base(options) { }
 
+    public DbSet<DmsChangeRequest> ChangeRequests => Set<DmsChangeRequest>();
+    public DbSet<ChangeDepartmentHead> ChangeDepartmentHeads => Set<ChangeDepartmentHead>();
+    public DbSet<ChangeReview> ChangeReviews => Set<ChangeReview>();
+    public DbSet<ChangeAttachment> ChangeAttachments => Set<ChangeAttachment>();
+    public DbSet<ChangePcar> ChangePcars => Set<ChangePcar>();
     public DbSet<DmsUser> Users => Set<DmsUser>();
     public DbSet<DmsFolder> Folders => Set<DmsFolder>();
     public DbSet<DmsFolderPermission> FolderPermissions => Set<DmsFolderPermission>();
@@ -65,6 +70,11 @@ public class DmsContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<DmsChangeRequest>().ToTable("dms_change_requests").HasKey(x => x.Id);
+        modelBuilder.Entity<ChangeDepartmentHead>().ToTable("dms_cr_department_heads").HasKey(x => new { x.DepartmentId, x.UserId });
+        modelBuilder.Entity<ChangeReview>().ToTable("dms_cr_reviews").HasKey(x => x.Id);
+        modelBuilder.Entity<ChangeAttachment>().ToTable("dms_cr_attachments").HasKey(x => x.Id);
+        modelBuilder.Entity<ChangePcar>().ToTable("dms_cr_pcars").HasKey(x => new { x.ChangeRequestId, x.TaskId });
 
         // Convert PascalCase properties to snake_case columns for Postgres convention
         foreach (var entity in modelBuilder.Model.GetEntityTypes())

@@ -39,7 +39,7 @@ public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration conf
     private const string LogoContentId = "siwarelogo";
     private static readonly string LogoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "si-ware-logo-dark.png");
 
-    public async Task<EmailNotificationConfig> LoadConfigAsync()
+    public virtual async Task<EmailNotificationConfig> LoadConfigAsync()
     {
         using var scope = scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<DmsContext>();
@@ -140,7 +140,7 @@ public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration conf
         var normalizedEmail = toEmail.Trim().ToLowerInvariant();
         var isAuditor = await recipientContext.Users.AsNoTracking().AnyAsync(user =>
             user.Email.ToLower() == normalizedEmail && user.Role != null && user.Role.ToLower() == "auditor");
-        if (isAuditor && audit.Source is not ("account_welcome" or "password_reset" or "announcement_selected"))
+        if (isAuditor && audit.Source is not ("account_welcome" or "password_reset" or "announcement_selected" or "pcar_evidence_submitted" or "change_request"))
         {
             result = (false, "Email notifications are disabled for Auditor accounts");
             reason = "auditor_email_disabled";
@@ -191,6 +191,12 @@ public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration conf
         return result;
     }
 
+    protected virtual SmtpClient CreateMailClient(EmailNotificationConfig config) => new(config.Host, config.Port)
+    {
+        EnableSsl = true,
+        Credentials = new NetworkCredential(config.Email, config.AppPassword),
+    };
+
     private async Task<(bool Success, string? Error)> SendViaSmtpAsync(EmailNotificationConfig config, string toEmail, string subject, string htmlBody)
     {
         try
@@ -224,11 +230,7 @@ public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration conf
 
             message.AlternateViews.Add(htmlView);
 
-            using var client = new SmtpClient(config.Host, config.Port)
-            {
-                EnableSsl = true,
-                Credentials = new NetworkCredential(config.Email, config.AppPassword),
-            };
+            using var client = CreateMailClient(config);
 
             await client.SendMailAsync(message);
             return (true, null);

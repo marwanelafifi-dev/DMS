@@ -92,6 +92,14 @@ export interface PageAccessRoleFlags {
   canCreateTasks: boolean;
   canCreatePcars: boolean;
   canVerifyPcars: boolean;
+  canCreateChangeRequests: boolean;
+  canRaiseChangeRequests: boolean;
+  canReviewChangeRequests: boolean;
+  canApproveMinorChanges: boolean;
+  canApproveMajorChanges: boolean;
+  canCloseChangeRequests: boolean;
+  canViewAllChangeRequests: boolean;
+  canCancelChangeRequests: boolean;
   canCancelPcars: boolean;
   canReassignTasks: boolean;
   canReassignMyTasks: boolean;
@@ -1049,6 +1057,11 @@ class APIClient {
   async getPcarsByFolder(folderId: string) {
     const { data } = await this.client.get<ApiResponse>(`/tasks/folder/${folderId}/pcars`);
     return { ...data, data: Array.isArray(data.data) ? data.data.map(task => this.normalizeTask(task)) : data.data };
+  }
+
+  async changeRequests<T>(path = '', method = 'GET', body?: unknown, params?: Record<string, unknown>, file = false): Promise<T> {
+    const response = await this.client.request<T>({url: '/changes' + path, method, data: body, params, responseType: file ? 'blob' : 'json'});
+    return response.data;
   }
 
   async exportPcars(format: "pdf" | "xlsx", params: Record<string, unknown>) {

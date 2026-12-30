@@ -466,6 +466,17 @@ export const guideRegistry: GuideDefinition[] = [
     enabled: true,
   },
   {
+    key: 'changes',
+    title: 'Change Requests Guide',
+    version: 1,
+    enabled: true,
+    matches: path => path === '/changes' || path.startsWith('/changes/'),
+    commonSections: [
+      { id: 'change-workflow', title: 'Plan and approve a change', paragraphs: ['Save a draft with its department and owner. The department head submits the complete plan to Quality. Minor changes require independent department-head approval. Major changes go through the selected department reviewers and Top Management.'] },
+      { id: 'change-evidence', title: 'Implementation and effectiveness', paragraphs: ['The owner attaches implementation evidence and records results against the approved criteria on or after the review date. Quality confirms effectiveness or links the follow-up action.'] },
+    ],
+  },
+  {
     key: 'pcar',
     version: 5,
     title: 'PCAR (Auditor Findings) Guide',

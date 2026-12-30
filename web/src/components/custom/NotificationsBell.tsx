@@ -9,6 +9,7 @@ interface NotificationItem {
   title: string;
   body?: string | null;
   documentId?: string | null;
+  changeRequestId?: string | null;
   taskId?: string | null;
   announcementId?: string | null;
   isRead: boolean;
@@ -82,6 +83,7 @@ export function NotificationsBell() {
       setUnreadCount((prev) => Math.max(0, prev - 1));
     }
 
+    if (item.changeRequestId) { navigate('/changes/' + item.changeRequestId); return; }
     if (item.taskId) {
       navigate(`/tasks?highlight=${encodeURIComponent(item.taskId)}`);
     } else if (item.documentId) {

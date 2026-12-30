@@ -83,6 +83,7 @@ public class AuditService(DmsContext context, ILogger<AuditService> logger)
             var unchanged = (before, after) switch
             {
                 (string[] b, string[] a) => b.SequenceEqual(a),
+                (Guid[] b, Guid[] a) => b.SequenceEqual(a),
                 _ => Equals(before, after),
             };
             if (!unchanged)

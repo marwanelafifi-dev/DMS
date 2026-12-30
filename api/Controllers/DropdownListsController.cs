@@ -125,6 +125,9 @@ public class DropdownListsController(DmsContext context, AuditService auditServi
             if (entity == null)
                 return NotFound(new { success = false, error = "Item not found" });
 
+            if (key == "department" && (await context.ChangeRequests.AnyAsync(c => c.DepartmentId == itemId || c.AffectedDepartmentIds.Contains(itemId)) ||
+                await context.ChangeDepartmentHeads.AnyAsync(h => h.DepartmentId == itemId) || await context.ChangeReviews.AnyAsync(r => r.DepartmentId == itemId)))
+                return Conflict(new { error = "This department is referenced by Change Requests or department head assignments." });
             context.DropdownItems.Remove(entity);
             await context.SaveChangesAsync();
 

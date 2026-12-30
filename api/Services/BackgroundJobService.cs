@@ -36,11 +36,15 @@ public static class BackgroundJobExtensions
     public static void AddBackgroundJobs(this IServiceCollection services)
     {
         services.AddScoped<BackgroundJobService>();
+        services.AddScoped<ChangeNotices>();
+        services.AddScoped<ChangeRequestService>();
         services.AddScoped<TaskEscalationService>();
     }
 
     public static void ConfigureBackgroundJobs(this IApplicationBuilder app, IRecurringJobManager recurringJobManager)
     {
+        recurringJobManager.AddOrUpdate<ChangeNotices>("change-request-deadlines", s => s.Scan(), Cron.Hourly());
+        recurringJobManager.AddOrUpdate<ChangeNotices>("change-request-mail", s => s.Deliver(), Cron.Minutely());
         // Auto-unlock checkouts every 5 minutes
         recurringJobManager.AddOrUpdate<BackgroundJobService>(
             "auto-unlock-expired-checkouts",

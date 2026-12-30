@@ -6,6 +6,7 @@ import { Plus, Search, CheckCircle2, Clock, AlertCircle, X, Edit2, Trash2, Chevr
 import { apiClient, DEV_USER_ID, type TaskNotificationPreview } from '../../utils/api';
 import { useToast } from '../../hooks/useToast';
 import { useAuth } from '../../hooks/useAuth';
+import { PcarChangeRequests } from '../changes/ChangeConnections';
 import { usePageAccess } from '../../hooks/usePageAccess';
 import type { Document, Folder, Task } from '../../types';
 import { TaskAttachmentsModal } from '../custom/TaskAttachmentsModal';
@@ -1563,6 +1564,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
                   <label>{label} *<select className="field-control" value={response[field]} onChange={e => setResponse({...response, [field]: e.target.value})}><option value="">Select decision</option>{(field === 'riskUpdate' ? [['updated','Updated'],['not_needed','Not needed']] : [['true','Yes'],['false','No']]).map(([value,text]) => <option key={value} value={value}>{text}</option>)}</select></label>
                   {response[field] === trigger && <label>{detailLabel} *<input className="field-control" value={response[detail]} onChange={e => setResponse({...response, [detail]: e.target.value})} /></label>}
                 </fieldset>)}
+                <PcarChangeRequests pcar={focusedPcar} editable={focusedTaskCanManage && focusedPcar.status === 'open' && response.qmsChangeNeeded === 'true'} onReference={value=>setResponse(current=>({...current,qmsChangeReference:value}))}/>
                 <label className="block text-sm text-[#52627a] dark:text-slate-300">Target closure date <span className="text-[#e24c53]">*</span><input disabled={!focusedTaskCanManage || pcarAlreadySubmitted} type="date" className="field-control mt-2 h-10 w-full disabled:cursor-not-allowed disabled:opacity-60" value={pcarDraft.targetDate} onChange={(event) => setPcarDraft({ ...pcarDraft, targetDate: event.target.value })} /></label>
               </CardBody>
             </Card>}

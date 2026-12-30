@@ -1,0 +1,50 @@
+.cr-panel {
+  display: grid;
+  gap: 0.8rem;
+  padding: 1.25rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.4rem;
+}
+.cr-panel h2 {
+  font-weight: 650;
+  font-size: 1.12rem;
+}
+.cr-panel dt {
+  font-weight: 600;
+}
+.cr-panel dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cr-panel label {
+  display: block;
+}
+.cr-panel a,
+.cr-page td a,
+.cr-page main > a {
+  color: #2876b5;
+  text-decoration: underline;
+}
+.cr-panel button,
+.cr-page button,
+.cr-primary {
+  width: fit-content;
+  border: 1px solid #94a3b8;
+  padding: 0.35rem 0.7rem;
+  border-radius: 0.3rem;
+}
+.cr-primary,
+.cr-page .cr-primary {
+  background: #174f80;
+  color: white;
+  border-color: #174f80;
+}
+.cr-page td,
+.cr-page th {
+  padding: 0.65rem;
+  border-bottom: 1px solid #cbd5e1;
+}
+.cr-page button:disabled,
+.cr-panel button:disabled {
+  opacity: 0.5;
+}
