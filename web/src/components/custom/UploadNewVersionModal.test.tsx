@@ -94,6 +94,45 @@ describe('UploadNewVersionModal workflow choice', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('shows the blocking review before editing and uses the selected file once a correction is requested', async () => {
+    const user = userEvent.setup();
+    const base = (await apiClient.getDocument(documentId)).data;
+    const pending = { ...base, versionReview: { status: 'pending', approvalId: 'blocking-review' } };
+    vi.mocked(apiClient.getDocument).mockResolvedValue({ success: true, data: pending });
+    const { file, onClose } = renderModal();
+
+    const link = await screen.findByRole('link', { name: 'Open review in a new tab' });
+    expect(link).toHaveAttribute('href', `/approvals?approvalId=blocking-review&documentId=${documentId}`);
+    expect(screen.queryByPlaceholderText('e.g. v2.0, Rev B')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Check review status' }));
+    expect(await screen.findByText('The review is still pending.')).toBeInTheDocument();
+    expect(apiClient.uploadDocument).not.toHaveBeenCalled();
+
+    vi.mocked(apiClient.getDocument).mockResolvedValue({ success: true, data: {
+      ...pending, versionReview: { ...pending.versionReview, status: 'correction_requested' },
+    } });
+    await user.click(screen.getByRole('button', { name: 'Check review status' }));
+    await user.type(await screen.findByPlaceholderText('e.g. v2.0, Rev B'), 'Rev B');
+    await user.click(screen.getByRole('button', { name: 'Upload New Version' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(apiClient.uploadDocument).toHaveBeenCalledWith(documentId, file, 'Rev B', ownerId, undefined);
+    expect(apiClient.submitDocumentsForApproval).not.toHaveBeenCalled();
+  });
+
+  it('preserves entered fields if review starts between opening the form and uploading', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiClient.uploadDocument).mockRejectedValueOnce({ response: { status: 409, data: {
+      versionReview: { approvalId: 'new-review', status: 'pending' },
+    } } });
+    renderModal();
+    await user.type(await screen.findByPlaceholderText('e.g. v2.0, Rev B'), 'Revision in progress');
+    await user.click(screen.getByRole('button', { name: 'Save as Draft' }));
+    expect(await screen.findByRole('link', { name: 'Open review in a new tab' })).toHaveAttribute('href', expect.stringContaining('new-review'));
+    expect(apiClient.updateDocument).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Check review status' }));
+    expect(await screen.findByDisplayValue('Revision in progress')).toBeInTheDocument();
+  });
+
   it('submits only the newly uploaded revision into the normal approval workflow', async () => {
     const user = userEvent.setup();
     const { onClose } = renderModal();

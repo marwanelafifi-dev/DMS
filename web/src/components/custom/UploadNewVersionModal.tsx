@@ -23,6 +23,23 @@ interface UploadNewVersionModalProps {
   workflowMode?: 'choose' | 'correction';
 }
 
+interface VersionReview {
+  approvalId?: string;
+  status: 'pending' | 'correction_requested';
+  isObsoleteRequest?: boolean;
+}
+
+function readVersionReview(doc: {
+  versionReview?: VersionReview | null; approvalStatus?: string; approvalId?: string;
+  hasPendingObsoleteRequest?: boolean; status?: string;
+}): VersionReview | null {
+  if (doc.versionReview !== undefined) return doc.versionReview;
+  const status = doc.approvalStatus ?? (doc.status === 'pending_approval' ? 'pending' : null);
+  return status === 'pending' || status === 'correction_requested'
+    ? { status, approvalId: doc.approvalId, isObsoleteRequest: doc.hasPendingObsoleteRequest }
+    : null;
+}
+
 // Uploading a new version was previously a single silent action (pick a
 // file, it uploads immediately) — no chance to set a version label or touch
 // the document's metadata. This collects both before the upload happens.
@@ -49,7 +66,11 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, p
   const [users, setUsers] = useState<Array<{ userId: string; fullName: string; isActive?: boolean }>>([]);
   const [canChangeOwner, setCanChangeOwner] = useState(false);
   const [canSubmitForApproval, setCanSubmitForApproval] = useState(false);
-  const [hasActiveWorkflow, setHasActiveWorkflow] = useState(false);
+  const [review, setReview] = useState<VersionReview | null>(null);
+  const [checkingReview, setCheckingReview] = useState(false);
+  const [reviewFeedback, setReviewFeedback] = useState('');
+  const awaitingReview = review?.status === 'pending';
+  const hasActiveWorkflow = review !== null;
   const [approvalNotes, setApprovalNotes] = useState('');
   const [uploadedVersionId, setUploadedVersionId] = useState<string | null>(null);
   const [metadataSaved, setMetadataSaved] = useState(false);
@@ -92,7 +113,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, p
         }
         setDepartment(doc.department || '');
         setOwnerId(doc.ownerId || '');
-        setHasActiveWorkflow(doc.status === 'pending_approval');
+        setReview(readVersionReview(doc));
         setUsers((usersRes.data || []).filter((user: { isActive?: boolean }) => user.isActive !== false));
         if (doc.folderId) {
           const permissionsRes = await apiClient.getMyEffectivePermissions(doc.folderId, documentId);
@@ -147,6 +168,7 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, p
   const releaseDirectly = exemptFromDocId && !hasActiveWorkflow && workflowMode !== 'correction';
 
   const handleUpload = async (action: 'draft' | 'submit' | 'release') => {
+    if (awaitingReview) return;
     if (!isFormValid) {
       setError('Please fill in every field before uploading.');
       return;
@@ -223,6 +245,11 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, p
 
       onClose();
     } catch (err: any) {
+      const blockingReview = err?.response?.data?.versionReview;
+      if (!versionPersistedRef.current && err?.response?.status === 409 && blockingReview?.status === 'pending') {
+        setReview(blockingReview);
+        return;
+      }
       const message = err?.response?.data?.error || err.message || 'Failed to upload the new version';
       const stepMessage = `${activeStep} failed: ${message}`;
       if (versionPersistedRef.current && !uploadNotifiedRef.current) {
@@ -240,6 +267,22 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, p
   const showWorkflowChoices = !isEvidence && !releaseDirectly && workflowMode === 'choose' && !hasActiveWorkflow;
   const formLocked = Boolean(uploadedVersionId);
 
+  const checkReview = async () => {
+    setCheckingReview(true);
+    setReviewFeedback('');
+    try {
+      const result = await apiClient.getDocument(documentId);
+      if (!result.success) throw new Error();
+      const latest = readVersionReview(result.data);
+      setReview(latest);
+      if (latest?.status === 'pending') setReviewFeedback('The review is still pending.');
+    } catch {
+      setReviewFeedback('Could not check the review. Please try again.');
+    } finally {
+      setCheckingReview(false);
+    }
+  };
+
   return (
     <ModalOverlay onClose={onClose} className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
       <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-lg bg-white shadow-xl dark:bg-slate-900">
@@ -256,6 +299,16 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, p
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {isLoading ? (
             <p className="text-sm text-gray-500 dark:text-slate-400">Loading…</p>
+          ) : awaitingReview ? (
+            <div className="space-y-2 text-sm text-slate-700 dark:text-slate-200">
+              <p className="font-semibold">{review.isObsoleteRequest ? 'Obsolescence request under review' : 'This document is awaiting review'}</p>
+              <p>{review.isObsoleteRequest
+                ? 'Ask the reviewer to resolve the obsolescence request before updating this document.'
+                : 'Ask the reviewer to request a correction in Approvals before uploading the replacement.'}</p>
+              {review.approvalId && <a className="inline-block font-medium text-blue-700 underline dark:text-blue-300" href={`/approvals?${new URLSearchParams({ approvalId: review.approvalId, documentId })}`} target="_blank" rel="noreferrer">Open review in a new tab</a>}
+              <p>Keep this window open. After the review changes, check its status to continue with the selected file.</p>
+              <p role="status">{reviewFeedback}</p>
+            </div>
           ) : (
             <>
               {error && (
@@ -397,7 +450,11 @@ export function UploadNewVersionModal({ documentId, file, onClose, onUploaded, p
 
         <div className="flex flex-col-reverse gap-3 border-t border-gray-200 px-6 py-4 dark:border-slate-700 sm:flex-row">
           <Button onClick={onClose} disabled={savingAction !== null} variant="secondary" className="flex-1">Cancel</Button>
-          {isEvidence ? (
+          {awaitingReview ? (
+            <Button onClick={checkReview} disabled={checkingReview} className="flex-1">
+              {checkingReview ? 'Checking…' : 'Check review status'}
+            </Button>
+          ) : isEvidence ? (
             <Button onClick={() => handleUpload('release')} disabled={isLoading || savingAction !== null || !isFormValid} title={!isFormValid ? 'Select an audit cycle before saving this evidence update' : undefined} className="flex-1">
               {savingAction ? 'Saving...' : 'Save Evidence Update'}
             </Button>

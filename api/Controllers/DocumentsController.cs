@@ -39,6 +39,12 @@ public class DocumentsController(
         ".xls", ".xlsm", ".xlsb", ".xlt", ".xltm",
     };
 
+    private IQueryable<DmsApprovalDocument> ActiveVersionReview(Guid documentId) =>
+        context.ApprovalDocuments.Where(ad => ad.DocumentId == documentId && (ad.Status == "pending" || ad.Status == "correction_requested"))
+            .OrderByDescending(ad => ad.UpdatedAt).ThenByDescending(ad => ad.ApprovalDocumentId);
+
+    private sealed record VersionReview(Guid ApprovalId, string Status, bool IsObsoleteRequest);
+
     // Rebuild the OCR/in-file-search row from the current immutable file version.
     // Permission is checked here so the browser never sends file bytes directly
     // to the OCR sidecar for a document it cannot read.
@@ -329,6 +335,8 @@ public class DocumentsController(
             }
 
             string? approvalStage = null;
+            var versionReview = await ActiveVersionReview(id)
+                .Select(ad => new VersionReview(ad.ApprovalId, ad.Status, ad.IsObsoleteRequest)).FirstOrDefaultAsync();
             string? approvalStatus = null;
             Guid? approvalId = null;
             var hasPendingObsoleteRequest = false;
@@ -430,6 +438,7 @@ public class DocumentsController(
                     VersionCount = versions.Count,
                     ApprovalStage = approvalStage,
                     ApprovalStatus = approvalStatus,
+                    VersionReview = versionReview,
                     HasPendingObsoleteRequest = hasPendingObsoleteRequest,
                     ApprovalId = approvalId,
                     document.CreatedAt,
@@ -1300,11 +1309,10 @@ public class DocumentsController(
             if (isEvidenceDocument && auditCycleId.HasValue && !await IsOpenMatchingEvidenceCycleAsync(document.FolderId, auditCycleId.Value))
                 return BadRequest(new { success = false, error = "Select an open audit cycle that matches this Evidence folder" });
 
-            var activeApprovalDocument = await context.ApprovalDocuments
-                .Where(ad => ad.DocumentId == id && (ad.Status == "pending" || ad.Status == "correction_requested"))
-                .OrderByDescending(ad => ad.UpdatedAt).FirstOrDefaultAsync();
+            var activeApprovalDocument = await ActiveVersionReview(id).FirstOrDefaultAsync();
             if (activeApprovalDocument?.Status == "pending")
-                return Conflict(new { success = false, error = "This document is awaiting review. Request a correction before uploading a new version." });
+                return Conflict(new { success = false, error = "This document is awaiting review. Request a correction before uploading a new version.",
+                    VersionReview = new VersionReview(activeApprovalDocument.ApprovalId, activeApprovalDocument.Status, activeApprovalDocument.IsObsoleteRequest) });
             var directRelease = DirectDocumentRelease.Applies(requestedCategory, document.DocumentOrigin);
             if (activeApprovalDocument != null && directRelease != DirectDocumentRelease.Applies(previousCategory, document.DocumentOrigin))
                 return Conflict(new { success = false, error = "Complete the active workflow before changing this document's release requirements." });
@@ -1624,9 +1632,7 @@ public class DocumentsController(
             if (document == null)
                 return NotFound(new { success = false, error = "Document not found" });
 
-            var activeApprovalDocumentForRevert = await context.ApprovalDocuments
-                .Where(ad => ad.DocumentId == id && (ad.Status == "pending" || ad.Status == "correction_requested"))
-                .OrderByDescending(ad => ad.UpdatedAt).FirstOrDefaultAsync();
+            var activeApprovalDocumentForRevert = await ActiveVersionReview(id).FirstOrDefaultAsync();
             if (activeApprovalDocumentForRevert?.Status == "pending")
                 return Conflict(new { success = false, error = "This document is awaiting review. Request a correction before reverting to another version." });
 
