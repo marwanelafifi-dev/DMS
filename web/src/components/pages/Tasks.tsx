@@ -1264,7 +1264,23 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
         )}
       </div>
 
-      {/* Stats Cards */}
+      {mode === 'pcar' ? (
+        <dl aria-label="PCAR summary" className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-slate-200 bg-slate-200 dark:border-slate-700 dark:bg-slate-700 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            { label: 'Total PCARs', count: taskStats.total },
+            { label: 'Open', count: taskStats.open },
+            { label: 'Submitted', count: taskStats.submitted },
+            { label: 'In Progress', count: taskStats.inProgress },
+            { label: 'Completed', count: taskStats.done },
+            { label: 'Overdue', count: taskStats.overdue },
+          ].map(({ label, count }) => (
+            <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2 bg-white px-3 py-2 dark:bg-navy-950">
+              <dt className="text-sm text-slate-600 dark:text-slate-300">{label}</dt>
+              <dd className="font-semibold tabular-nums text-navy-900 dark:text-white">{count}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Card className="bg-white dark:bg-navy-950 border-l-4 border-l-navy-700">
           <CardBody className="flex items-center justify-between">
@@ -1290,7 +1306,6 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
           </CardBody>
         </Card>
 
-        {mode === "pcar" && <Card><CardBody><p>Submitted</p><strong>{taskStats.submitted}</strong></CardBody></Card>}
         <Card className="bg-white dark:bg-navy-950 border-l-4 border-l-yellow-500">
           <CardBody className="flex items-center justify-between">
             <div>
@@ -1327,6 +1342,7 @@ export function Tasks({ mode = 'tasks' }: { mode?: 'tasks' | 'pcar' }) {
           </CardBody>
         </Card>
       </div>
+      )}
 
       {focusedPcar && (
         <ModalOverlay onClose={() => { setSelectedTaskId(null); if (highlightTaskId) navigate('/tasks', { replace: true }); }} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:p-8">
