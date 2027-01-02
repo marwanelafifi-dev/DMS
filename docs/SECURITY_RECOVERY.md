@@ -102,6 +102,12 @@ The gateway binds to loopback by default. Cloudflared should connect to `http://
 
 ## Operational follow-through
 
+### Rotate the database owner before reopening production
+
+From the Ubuntu DMS host, run `python3 scripts/rotate-db-owner-password.py`. It generates a 64-character random password for `dms_app`, uses PostgreSQL's password prompt to set it, checks a TCP login to the recovered database, and atomically installs the updated mode-0600 `.env`. Its private pending password lets the same command resume an interrupted update. The API continues using `dms_runtime`. Any external tools that connect as the owner need the new password from the deployment's protected configuration. Role password rotation affects new logins; existing sessions can be reviewed separately. The running database container picks up the new environment value at its next recreation. PostgreSQL enforces the new password immediately. [PostgreSQL psql documentation](https://www.postgresql.org/docs/16/app-psql.html)
+
+Recreate Traefik with the loopback host binding, check `/login` and the expected unauthenticated 401 for `/api/auth/me` through the gateway, then start the existing DMS Cloudflare connector. Use `https://dms.si-wareapps.com` to test Google sign-in and a restored document. The production OAuth redirect URI is `https://dms.si-wareapps.com/api/auth/google/callback`.
+
 ### Duplicate Hangfire column during API startup
 
 If the candidate API reports PostgreSQL error 42701 for `lock.updatecount`, stop the API and apply [the Hangfire recovery script](../scripts/prepare-recovery-hangfire.sql) as the database owner to `dms_recovered_20270101` with `psql -X -v ON_ERROR_STOP=1`. Staging now runs this check automatically. A schema-only copy can contain newer scheduler tables while the data-only backup contains only the public schema. The script checks the migration ledger and aborts if any Hangfire table other than the migration ledger contains rows. For the matching empty scheduler it renames the old schema and prepares a fresh namespace owned by `dms_runtime`. Start the existing API container after the transaction succeeds and verify health before reopening ingress.
