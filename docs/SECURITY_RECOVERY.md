@@ -102,6 +102,10 @@ The gateway binds to loopback by default. Cloudflared should connect to `http://
 
 ## Operational follow-through
 
+### Duplicate Hangfire column during API startup
+
+If the candidate API reports PostgreSQL error 42701 for `lock.updatecount`, stop the API and apply [the Hangfire recovery script](../scripts/prepare-recovery-hangfire.sql) as the database owner to `dms_recovered_20270101` with `psql -X -v ON_ERROR_STOP=1`. Staging now runs this check automatically. A schema-only copy can contain newer scheduler tables while the data-only backup contains only the public schema. The script checks the migration ledger and aborts if any Hangfire table other than the migration ledger contains rows. For the matching empty scheduler it renames the old schema and prepares a fresh namespace owned by `dms_runtime`. Start the existing API container after the transaction succeeds and verify health before reopening ingress.
+
 ### Example MinIO password blocks API startup
 
 If the API reports `Configure a unique MinIO credential for the DMS bucket` and both the MinIO root and API secret are confirmed example values, keep the DMS tunnel and Traefik stopped. With the January 1 candidate active and the failing API stopped, run `python3 scripts/repair-recovery-storage.py` from the Ubuntu checkout. The helper preserves a private copy of the active environment, validates the existing storage image and named volume, and rotates the root password during a brief MinIO restart. It provisions an application user scoped to `dms-documents`, checks the known January 1 backup object with that user, and starts the API. The active `.env` now holds the rotated credentials. The earlier `candidate.env` predates the rotation. Other clients using the old root credential require an updated account of their own.

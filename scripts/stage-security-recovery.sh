@@ -18,6 +18,7 @@ docker compose exec -T postgres sh -c 'exec createdb -U "$POSTGRES_USER" -T "$1"
 for migration in 157_session_security.sql 158_runtime_role.sql; do
     docker compose exec -T postgres sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1"' sh "$candidate" < "infra/db/init/$migration"
 done
+docker compose exec -T postgres sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$1"' sh "$candidate" < scripts/prepare-recovery-hangfire.sql
 # This incident's old app connects as POSTGRES_USER. Refuse to rotate an already configured runtime password.
 has_password=$(docker compose exec -T postgres sh -c 'exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
 SELECT rolpassword IS NOT NULL FROM pg_authid WHERE rolname = 'dms_runtime';
