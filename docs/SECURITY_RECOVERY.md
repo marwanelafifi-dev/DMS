@@ -40,7 +40,7 @@ docker compose build api web ocr-rag
 python3 scripts/verify-recovery-objects.py /var/tmp/dms-jan01.TIAqdnnc dms_check_20270101
 ```
 
-The verifier reads the recovery manifest, checks every recovered database version has an archived object and compares all archived objects byte-for-byte against the live MinIO bucket. It can take several minutes. A mismatch blocks switchover. Recover missing or different objects to an isolated bucket and review them with the data owner. Preserve any newer objects or versions. A matching ZIP and successful database import alone establish neither the integrity of live object storage nor completeness of post-backup work.
+The verifier requires an archived file for every current or undeleted version, including versions belonging to recycled documents. Deleted historical versions still require their files when referenced by approvals, OCR records, signatures or audit-cycle evidence. DMS can remove the file for other deleted historical rows. The verifier counts those omissions and compares every manifest object byte-for-byte against the live MinIO bucket. A missing required file or a byte mismatch blocks switchover. Recover missing or different objects to an isolated bucket and review them with the data owner. Preserve any newer objects or versions.
 
 ## 3. Prepare a separate candidate
 
