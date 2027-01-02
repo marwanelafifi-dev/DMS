@@ -102,6 +102,12 @@ The gateway binds to loopback by default. Cloudflared should connect to `http://
 
 ## Operational follow-through
 
+### Example MinIO password blocks API startup
+
+If the API reports `Configure a unique MinIO credential for the DMS bucket` and both the MinIO root and API secret are confirmed example values, keep the DMS tunnel and Traefik stopped. With the January 1 candidate active and the failing API stopped, run `python3 scripts/repair-recovery-storage.py` from the Ubuntu checkout. The helper preserves a private copy of the active environment, validates the existing storage image and named volume, and rotates the root password during a brief MinIO restart. It provisions an application user scoped to `dms-documents`, checks the known January 1 backup object with that user, and starts the API. The active `.env` now holds the rotated credentials. The earlier `candidate.env` predates the rotation. Other clients using the old root credential require an updated account of their own.
+
+Check the API and MinIO health output while public access is restricted. Review the existing MinIO users, access keys, policies and bucket sharing privately before reopening ingress. Root password rotation leaves previously issued independent credentials in place. See [MinIO root credential configuration](https://github.com/minio/minio/blob/master/docs/config/README.md) and [MinIO policy attachment](https://docs.min.io/aistor/reference/cli/admin/mc-admin-policy/mc-admin-policy-attach/).
+
 Store independent, access-controlled, off-host backups with tested restores. Send restore, backup download, identity, and credential-management events to an off-host log system and alert on unexpected administrative actions and repeated failures. Compare Anthropic usage and Google/Cloudflare events against the incident timeline. Application tests cover the reviewed findings. Host patching, cloud account controls, live access paths and attribution still require verification in the deployed environment.
 
 

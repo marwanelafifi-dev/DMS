@@ -2,6 +2,7 @@
 
 ## 2027-01-02 — Security fixes and Ubuntu recovery
 
+- Ubuntu verified all 2,039 archived objects against live MinIO and confirmed 194 users, 7 roles, 995 documents and 1,155 versions through the restricted database login. After the private cutover the API rejected a known example storage secret. The running MinIO server also had an example root secret. The [storage repair helper](scripts/repair-recovery-storage.py) rotates those credentials on the existing volume and verifies the application account before restarting the API. Production confirmation of the rotation and private sign-in is pending.
 - The Ubuntu manifest check found 2,039 distinct archived objects and 25 of 1,155 version rows without a manifest entry. All 25 are marked deleted. The recovery verifier permits absent files only for deleted historical versions without a current pointer or retention reference. Verification of the live MinIO bytes remains pending.
 - The API logged a restore of `tokprobe.sql` at 01:16:08 UTC under a Full Access account. The operator and the source of the credentials remain unknown. The January 1 backup was validated in a separate database with 194 users, 7 roles, 995 documents and 1,155 file versions.
 - The security update addresses 24 findings. It removes web SQL restore and public password setup, requires Full Access for account changes, and enforces session revocation and document permissions across OCR, history, approvals and exports. Mail and backup credentials are protected, and full backup downloads and destination changes require host opt-in.
