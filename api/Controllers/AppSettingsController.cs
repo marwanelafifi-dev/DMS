@@ -18,12 +18,13 @@ namespace DMS.Api.Controllers;
 [Route("api/app-settings")]
 public class AppSettingsController(DmsContext context, AuditService auditService, ILogger<AppSettingsController> logger) : BaseController
 {
+    internal static bool IsPublicSetting(string key) => key is AppSettingKeys.SyncCalendarOnLogin or "active_iso_9001_programme_year";
+
     [HttpGet("{key}")]
     public async Task<ActionResult<object>> GetSetting(string key)
     {
-        if (key.Equals(AiChatSettingsService.SettingKey, StringComparison.OrdinalIgnoreCase)
-            || key.Equals(AiChatPromptsService.SettingKey, StringComparison.OrdinalIgnoreCase))
-            return StatusCode(403, new { success = false, error = "Sensitive settings are only available through their dedicated admin endpoint" });
+        if (!IsPublicSetting(key))
+            return NotFound();
         var setting = await context.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == key);
         return Ok(new { success = true, data = new { key, value = setting?.Value ?? "false" } });
     }
@@ -33,9 +34,11 @@ public class AppSettingsController(DmsContext context, AuditService auditService
     {
         try
         {
-            if (key.Equals(AiChatSettingsService.SettingKey, StringComparison.OrdinalIgnoreCase)
-                || key.Equals(AiChatPromptsService.SettingKey, StringComparison.OrdinalIgnoreCase))
-                return StatusCode(403, new { success = false, error = "Use the API Keys admin page to change this setting" });
+            if (!IsPublicSetting(key))
+                return NotFound();
+            if (key == AppSettingKeys.SyncCalendarOnLogin ? !bool.TryParse(req.Value, out _)
+                : !int.TryParse(req.Value, out var year) || year < 1 || year > 9999)
+                return BadRequest(new { success = false, error = "Invalid setting value" });
             var userId = GetCurrentUserId();
             var pageAccessRole = await GetPageAccessRoleAsync(context, userId);
             if (pageAccessRole?.BypassFolderPermissions != true)

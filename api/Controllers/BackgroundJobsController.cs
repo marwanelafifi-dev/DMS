@@ -1,3 +1,4 @@
+using DMS.Api.Data;
 using DMS.Api.Services;
 using Hangfire;
 using Microsoft.AspNetCore.Mvc;
@@ -6,14 +7,15 @@ namespace DMS.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class BackgroundJobsController(ILogger<BackgroundJobsController> logger) : ControllerBase
+public class BackgroundJobsController(DmsContext context, ILogger<BackgroundJobsController> logger) : BaseController
 {
     // GET /api/backgroundjobs/status — status of background jobs
     [HttpGet("status")]
-    public ActionResult<object> GetBackgroundJobStatus()
+    public async Task<ActionResult<object>> GetBackgroundJobStatus()
     {
         try
         {
+            if ((await GetPageAccessRoleAsync(context, GetCurrentUserId()))?.BypassFolderPermissions != true) return StatusCode(StatusCodes.Status403Forbidden);
             var stats = JobStorage.Current.GetMonitoringApi().GetStatistics();
 
             logger.LogInformation("Retrieved background job statistics");
@@ -43,19 +45,18 @@ public class BackgroundJobsController(ILogger<BackgroundJobsController> logger) 
 
     // POST /api/backgroundjobs/run-auto-unlock — manual trigger
     [HttpPost("run-auto-unlock")]
-    public ActionResult<object> RunAutoUnlockManually([FromServices] BackgroundJobService backgroundJobService)
+    public async Task<ActionResult<object>> RunAutoUnlockManually([FromServices] IBackgroundJobClient jobs)
     {
         try
         {
-            // Queue the job immediately
-            BackgroundJob.Enqueue(() => backgroundJobService.RunAutoUnlockCheckoutsAsync());
-
-            logger.LogInformation("Queued auto-unlock job manually");
+            if ((await GetPageAccessRoleAsync(context, GetCurrentUserId()))?.BypassFolderPermissions != true) return StatusCode(StatusCodes.Status403Forbidden);
+            var queued = BackgroundJobService.EnqueueManualScan("unlock", () =>
+                jobs.Enqueue<BackgroundJobService>(service => service.RunAutoUnlockCheckoutsAsync()));
 
             return Ok(new
             {
                 success = true,
-                message = "Auto-unlock job queued for immediate execution"
+                message = queued ? "Auto-unlock job queued for immediate execution" : "Auto-unlock job already pending"
             });
         }
         catch (Exception ex)
@@ -67,8 +68,9 @@ public class BackgroundJobsController(ILogger<BackgroundJobsController> logger) 
 
     // GET /api/backgroundjobs/dashboard-url — Hangfire dashboard link
     [HttpGet("dashboard-url")]
-    public ActionResult<object> GetDashboardUrl()
+    public async Task<ActionResult<object>> GetDashboardUrl()
     {
+        if ((await GetPageAccessRoleAsync(context, GetCurrentUserId()))?.BypassFolderPermissions != true) return StatusCode(StatusCodes.Status403Forbidden);
         return Ok(new
         {
             success = true,

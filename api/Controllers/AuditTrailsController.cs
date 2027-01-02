@@ -73,7 +73,7 @@ public class AuditTrailsController(DmsContext context, AuditService auditService
                     trail.LogId,
                     trail.UserId,
                     trail.Action,
-                    trail.Metadata,
+                    Metadata = AuditService.ReadableMetadata(trail.Action, trail.Metadata),
                     trail.CreatedAt
                 }
             });

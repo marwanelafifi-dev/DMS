@@ -1,4 +1,5 @@
 using DMS.Api.Data;
+using DMS.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using QuestPDF.Fluent;
@@ -9,14 +10,18 @@ namespace DMS.Api.Controllers;
 
 [ApiController]
 [Route("api/audits")]
-public class AuditPacksController(DmsContext context) : BaseController
+public class AuditPacksController(DmsContext context, TaskService taskService) : BaseController
 {
     [HttpGet("{id:guid}/pack.pdf")]
     public async Task<IActionResult> DownloadPdf(Guid id)
     {
         var audit = await context.AuditRecords.AsNoTracking().FirstOrDefaultAsync(item => item.AuditRecordId == id);
         if (audit == null) return NotFound(new { success = false, error = "Audit record not found" });
-        var pcars = await context.Tasks.AsNoTracking().Where(task => task.AuditRecordId == id && task.TaskType == "pcar").OrderBy(task => task.FindingNumber).ToListAsync();
+        var userId = GetCurrentUserId();
+        var role = await GetPageAccessRoleAsync(context, userId);
+        if (!AuditRecordsController.CanViewAuditPlan(role, audit.Standard)) return StatusCode(StatusCodes.Status403Forbidden);
+        var pcars = await taskService.GetPcarRegister(userId, role?.CanViewAllTasks == true || role?.CanManageAllTasks == true, new TaskRegisterFilters(), null)
+            .Where(task => task.AuditRecordId == id).OrderBy(task => task.FindingNumber).ToListAsync();
         var packNumber = $"AUD-{audit.AuditDate:yyyy}-{audit.AuditRecordId.ToString()[..8].ToUpperInvariant()}";
         var generatedAt = DateTime.UtcNow;
         var pdf = Document.Create(document => document.Page(page =>

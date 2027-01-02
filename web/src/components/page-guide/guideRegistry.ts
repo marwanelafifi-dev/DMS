@@ -1480,7 +1480,7 @@ export const guideRegistry: GuideDefinition[] = [
         title: 'About Database Administration',
         paragraphs: [
           'The Database page provides administrative controls for DMS data, backups, OCR indexing, maintenance, and recovery operations.',
-          'It includes Document OCR Index, Database Backup, Restore from Backup, Document Metadata Export, Scheduled Backups, Recycle Bin, Clear Data, and System Controls.',
+          'It includes Document OCR Index, Database Backup, Database Recovery, Document Metadata Export, Scheduled Backups, Recycle Bin, Clear Data, and System Controls.',
           'Some actions on this page can affect or permanently remove DMS data. Use them only when the intended impact is fully understood.',
         ],
       },
@@ -1505,10 +1505,9 @@ export const guideRegistry: GuideDefinition[] = [
       },
       {
         id: 'restore-from-backup',
-        title: 'Restore from Backup',
+        title: 'Database recovery',
         paragraphs: [
-          'Restore from Backup is a high-impact operation. The page supports uploading a .sql backup and restoring from the selected backup. Restoring a backup can overwrite the current DMS database state.',
-          'Before restoring, confirm the backup belongs to the intended environment, confirm that restoring current data is intentional, confirm the recovery plan with the appropriate administrator, and ensure a suitable current backup exists when required by procedure.',
+          'Ask the server administrator to restore a trusted backup into a separate database, verify its contents and document files, and approve a production cutover.',
         ],
         when: () => true,
       },
@@ -1568,7 +1567,7 @@ export const guideRegistry: GuideDefinition[] = [
         id: 'before-high-impact-actions',
         title: 'Before high-impact actions',
         paragraphs: [
-          'Before using Restore, permanent deletion, Clear Data, Clear All Data, Force sign-out, or other broad-impact controls, verify the correct environment and intended scope, review the expected impact, confirm that appropriate backups exist where required, and follow the organization\'s approved change and recovery process.',
+          'Before using permanent deletion, Clear Data, Clear All Data, Force sign-out, or other broad-impact controls, verify the correct environment and intended scope, review the expected impact, confirm that appropriate backups exist where required, and follow the organization\'s approved change and recovery process.',
           'If there is uncertainty, stop before executing the action.',
         ],
         when: () => true,

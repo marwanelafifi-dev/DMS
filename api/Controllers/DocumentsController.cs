@@ -589,7 +589,9 @@ public class DocumentsController(
         try
         {
             var stream = await minioService.DownloadAsync(target.ObjectKey);
-            return new FileStreamResult(stream, LegacyContentType(target.FileName))
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            Response.Headers["Content-Security-Policy"] = "sandbox";
+            return new FileStreamResult(stream, DownloadContentType(target.FileName))
             {
                 EnableRangeProcessing = true,
             };
@@ -612,7 +614,9 @@ public class DocumentsController(
         try
         {
             var stream = await minioService.DownloadAsync(target.ObjectKey);
-            return new FileStreamResult(stream, LegacyContentType(target.FileName))
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            Response.Headers["Content-Security-Policy"] = "sandbox";
+            return new FileStreamResult(stream, DownloadContentType(target.FileName))
             {
                 FileDownloadName = target.FileName,
                 EnableRangeProcessing = true,
@@ -702,12 +706,13 @@ public class DocumentsController(
             isAvailable ? $"{baseUrl}/download" : null);
     }
 
-    private static string LegacyContentType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
+    internal static string DownloadContentType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
     {
         ".pdf" => "application/pdf",
         ".png" => "image/png",
         ".jpg" or ".jpeg" => "image/jpeg",
         ".gif" => "image/gif",
+        ".webp" => "image/webp",
         ".txt" => "text/plain",
         ".csv" => "text/csv",
         ".doc" => "application/msword",
@@ -1396,7 +1401,7 @@ public class DocumentsController(
                 MinorVersion = 0,
                 FileName = file.FileName,
                 FileSizeBytes = file.Length,
-                MimeType = file.ContentType,
+                MimeType = DownloadContentType(file.FileName),
                 Sha256Hash = sha256Hash,
                 Status = releaseOnUpload ? "released" : "draft",
                 ApprovedAt = releaseOnUpload ? now : null,
@@ -1409,7 +1414,7 @@ public class DocumentsController(
             await minioService.UploadAsync(
                 objectKey,
                 file.OpenReadStream(),
-                file.ContentType ?? "application/octet-stream");
+                DownloadContentType(file.FileName));
 
             version.S3ObjectKey = objectKey;
 
@@ -1682,7 +1687,7 @@ public class DocumentsController(
                 MinorVersion = 0,
                 FileName = targetVersion.FileName,
                 FileSizeBytes = targetVersion.FileSizeBytes,
-                MimeType = targetVersion.MimeType,
+                MimeType = DownloadContentType(targetVersion.FileName),
                 S3ObjectKey = targetVersion.S3ObjectKey,
                 Sha256Hash = targetVersion.Sha256Hash,
                 Status = releaseOnRevert ? "released" : "draft",
@@ -1764,7 +1769,7 @@ public class DocumentsController(
 
             // The role flag grants the destructive action, but it does not
             // reveal documents the caller cannot otherwise access.
-            if (!await HasFolderReadAccessAsync(context, accessOverrideService, userId, document.FolderId))
+            if (!await accessOverrideService.HasDocumentReadAccessAsync(userId, document.DocumentId, document.FolderId))
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "No permission to access this document" });
 
             var version = await context.DocumentVersions
@@ -1888,11 +1893,17 @@ public class DocumentsController(
             }
 
             var pdfBytes = await previewResponse.Content.ReadAsByteArrayAsync(cancellationToken);
-            Response.Headers.CacheControl = "private, max-age=31536000, immutable";
+            if (!pdfBytes.AsSpan().StartsWith("%PDF-"u8))
+                return StatusCode(StatusCodes.Status502BadGateway, new { success = false, error = "The preview service returned an invalid PDF" });
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            Response.Headers["Content-Security-Policy"] = "sandbox";
+            Response.Headers.CacheControl = "private, no-store";
             if (previewResponse.Headers.TryGetValues("X-Preview-Cache", out var cacheValues))
                 Response.Headers["X-Preview-Cache"] = cacheValues.FirstOrDefault();
-            Response.Headers.ContentDisposition =
-                $"inline; filename=\"{Path.GetFileNameWithoutExtension(version.FileName)}.pdf\"";
+            Response.Headers.ContentDisposition = new ContentDispositionHeaderValue("inline")
+            {
+                FileNameStar = Path.GetFileNameWithoutExtension(version.FileName) + ".pdf",
+            }.ToString();
 
             return File(pdfBytes, "application/pdf");
         }
@@ -1942,9 +1953,10 @@ public class DocumentsController(
 
             logger.LogInformation("Downloaded version {VersionId} of document {DocumentId}", versionId, id);
 
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
             return File(
                 stream,
-                version.MimeType ?? "application/octet-stream",
+                DownloadContentType(version.FileName),
                 version.FileName);
         }
         catch (Exception ex)
@@ -2209,13 +2221,13 @@ public class DocumentsController(
                 VersionId = Guid.NewGuid(), DocumentId = copiedDocument.DocumentId,
                 VersionNumber = "1.0", VersionLabel = sourceVersion.VersionLabel,
                 FileName = copiedFileName, FileSizeBytes = sourceVersion.FileSizeBytes,
-                MimeType = sourceVersion.MimeType, Sha256Hash = sourceVersion.Sha256Hash,
+                MimeType = DownloadContentType(sourceVersion.FileName), Sha256Hash = sourceVersion.Sha256Hash,
                 Status = copiedDocument.Status, ApprovedAt = releaseOnCopy ? now : null, MajorVersion = 1, MinorVersion = 0,
                 CreatedAt = now, UpdatedAt = now,
             };
             copiedObjectKey = $"documents/{copiedDocument.DocumentId}/{copiedVersion.VersionId}/{copiedFileName}";
             await using (var sourceStream = await minioService.DownloadAsync(sourceVersion.S3ObjectKey))
-                await minioService.UploadAsync(copiedObjectKey, sourceStream, sourceVersion.MimeType ?? "application/octet-stream");
+                await minioService.UploadAsync(copiedObjectKey, sourceStream, DownloadContentType(sourceVersion.FileName));
             copiedVersion.S3ObjectKey = copiedObjectKey;
             await using (var transaction = await context.Database.BeginTransactionAsync())
             {
@@ -2355,7 +2367,7 @@ public class DocumentsController(
         try
         {
             var userId = GetCurrentUserId();
-            var result = await checkoutService.CheckoutAsync(versionId, userId, req?.Reason);
+            var result = await checkoutService.CheckoutAsync(id, versionId, userId, req?.Reason);
 
             if (!result.Success)
             {
@@ -2388,7 +2400,7 @@ public class DocumentsController(
         try
         {
             var userId = GetCurrentUserId();
-            var result = await checkoutService.CheckinAsync(versionId, userId);
+            var result = await checkoutService.CheckinAsync(id, versionId, userId);
 
             if (!result.Success)
             {
@@ -2421,7 +2433,7 @@ public class DocumentsController(
         try
         {
             var userId = GetCurrentUserId();
-            var result = await checkoutService.ForceUnlockAsync(versionId, userId);
+            var result = await checkoutService.ForceUnlockAsync(id, versionId, userId);
 
             if (!result.Success)
             {
@@ -2450,7 +2462,7 @@ public class DocumentsController(
     {
         try
         {
-            var status = await checkoutService.GetCheckoutStatusAsync(versionId);
+            var status = await checkoutService.GetCheckoutStatusAsync(id, versionId);
 
             if (status == null)
                 return NotFound(new { success = false, error = "Version not found" });
@@ -2597,7 +2609,10 @@ public class DocumentsController(
         {
             page = Math.Max(1, page);
             pageSize = Math.Clamp(limit ?? pageSize, 1, 200);
-            var result = await approvalService.GetPendingApprovalsAsync(folderId, page, pageSize);
+            var userId = GetCurrentUserId();
+            var role = await GetPageAccessRoleAsync(context, userId);
+            if (role?.CanViewApprovals != true) return StatusCode(StatusCodes.Status403Forbidden);
+            var result = await approvalService.GetPendingApprovalsAsync(userId, role, accessOverrideService, folderId, page, pageSize);
 
             return Ok(new
             {

@@ -137,6 +137,7 @@ public sealed class GoogleDirectoryUserSyncService(
         var existingByEmail = (await context.Users.ToListAsync(cancellationToken))
             .ToDictionary(user => user.Email, StringComparer.OrdinalIgnoreCase);
 
+        var newAccountRole = await context.GetNewGoogleAccountRoleAsync(cancellationToken);
         var created = 0;
         var departmentsUpdated = 0;
         var skipped = 0;
@@ -168,7 +169,7 @@ public sealed class GoogleDirectoryUserSyncService(
                 Email = email,
                 FullName = string.IsNullOrWhiteSpace(googleUser.FullName) ? email : googleUser.FullName,
                 Department = googleUser.Department,
-                Role = "User",
+                Role = newAccountRole,
                 SsoSubject = googleUser.GoogleId,
                 PasswordHash = null,
                 IsActive = true,

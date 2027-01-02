@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Text.Json;
 using DMS.Api.Data;
 using DMS.Api.Models;
@@ -19,10 +20,7 @@ namespace DMS.Api.Services;
 //     already be mounted at the infrastructure level (see docker-compose.yml)
 //     since this never handles network protocols/credentials itself.
 //   - NetworkShare: a second copy written by the app connecting *directly*
-//     over SMB2/3 using credentials entered in the GUI — no host-level mount
-//     needed, but the credentials are then stored in the database (same
-//     plain-JSON pattern already used for the SMTP password), not a
-//     locked-down host-only file. Both can be enabled at once if wanted.
+//     over SMB2/3 using a protected credential.
 public record ScheduledBackupConfig(bool Enabled, string[] Frequencies, string Time, string DayOfWeek, int DayOfMonth, int KeepLastN, string? DestinationPath = null, NetworkShareConfig? NetworkShare = null, int? LocalKeepLastN = null)
 {
     // Null keeps the previous behavior for saved settings created before the
@@ -52,30 +50,60 @@ public class ScheduledBackupService(
     RecoveryArchiveService recoveryArchiveService,
     MinioService minioService,
     AuditService auditService,
-    ILogger<ScheduledBackupService> logger)
+    ILogger<ScheduledBackupService> logger,
+    IDataProtectionProvider protection)
 {
     // The five-minute Hangfire check can overlap a multi-gigabyte backup.
     // Manual runs use the same gate.
     private static readonly SemaphoreSlim BackupGate = new(1, 1);
     private const long MinimumFreeSpaceBytes = 10L * 1024 * 1024 * 1024;
 
-    private static async Task<T> LoadAsync<T>(DmsContext context, string key, T fallback)
+    private async Task<string?> LoadValueAsync(string key) =>
+        await context.AppSettings.AsNoTracking().Where(s => s.Key == key).Select(s => s.Value).SingleOrDefaultAsync();
+
+    private static T Deserialize<T>(string? value, T fallback)
     {
-        var setting = await context.AppSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == key);
-        if (string.IsNullOrWhiteSpace(setting?.Value))
-            return fallback;
-        try
-        {
-            return JsonSerializer.Deserialize<T>(setting.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? fallback;
-        }
-        catch (JsonException)
-        {
-            return fallback;
-        }
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        try { return JsonSerializer.Deserialize<T>(value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? fallback; }
+        catch (JsonException) { return fallback; }
     }
 
-    public Task<ScheduledBackupConfig> LoadConfigAsync() => LoadAsync(context, ScheduledBackupKeys.Config, ScheduledBackupConfig.Default);
-    public Task<ScheduledBackupLastRun> LoadLastRunAsync() => LoadAsync(context, ScheduledBackupKeys.LastRun, ScheduledBackupLastRun.Default);
+    internal static IDataProtector Protector(IDataProtectionProvider provider, NetworkShareConfig share) =>
+        provider.CreateProtector("DMS.SMB.Password.v1", share.CredentialScope);
+
+    internal async Task<(string? Stored, ScheduledBackupConfig Config)> LoadEditSnapshotAsync()
+    {
+        var stored = await LoadValueAsync(ScheduledBackupKeys.Config);
+        return (stored, Deserialize(stored, ScheduledBackupConfig.Default));
+    }
+
+    public async Task<ScheduledBackupConfig> LoadConfigAsync()
+    {
+        var (_, config) = await LoadEditSnapshotAsync();
+        return config.NetworkShare is { } share
+            ? config with { NetworkShare = share with { Password = IntegrationSecrets.Read(Protector(protection, share), share.Password) } }
+            : config;
+    }
+
+    internal static bool ChangesCopyDestination(ScheduledBackupConfig saved, ScheduledBackupConfig requested)
+    {
+        if (!string.IsNullOrWhiteSpace(requested.DestinationPath) && requested.DestinationPath != saved.DestinationPath) return true;
+        if (requested.NetworkShare is not { Enabled: true } next) return false;
+        return saved.NetworkShare is not { Enabled: true } previous || next.CredentialScope != previous.CredentialScope;
+    }
+
+    internal ScheduledBackupConfig ResolveSubmittedConfig(ScheduledBackupConfig config, NetworkShareConfig? saved)
+    {
+        if (config.NetworkShare is not { } share || !string.IsNullOrEmpty(share.Password) || saved == null) return config;
+        if (share.CredentialScope == saved.CredentialScope)
+            return config with { NetworkShare = share with { Password = IntegrationSecrets.Read(Protector(protection, saved), saved.Password) } };
+        if (share.Enabled && !string.IsNullOrEmpty(saved.Password))
+            throw new ArgumentException("Enter a new password when changing the SMB destination or account.");
+        return config;
+    }
+
+    public async Task<ScheduledBackupLastRun> LoadLastRunAsync() =>
+        Deserialize(await LoadValueAsync(ScheduledBackupKeys.LastRun), ScheduledBackupLastRun.Default);
 
     // Hangfire executes this after the HTTP request returns. The result is
     // stored with the job so the GUI can poll without a long-lived connection.
@@ -100,18 +128,21 @@ public class ScheduledBackupService(
         }
     }
 
-    public async Task SaveConfigAsync(ScheduledBackupConfig config, Guid userId)
+    internal async Task<bool> SaveConfigAsync(ScheduledBackupConfig config, Guid userId, string? expected)
     {
-        var setting = await context.AppSettings.FirstOrDefaultAsync(s => s.Key == ScheduledBackupKeys.Config);
-        if (setting == null)
-        {
-            setting = new DmsAppSetting { Key = ScheduledBackupKeys.Config };
-            context.AppSettings.Add(setting);
-        }
-        setting.Value = JsonSerializer.Serialize(config);
-        setting.UpdatedAt = DateTime.UtcNow;
-        setting.UpdatedById = userId;
-        await context.SaveChangesAsync();
+        if (config.NetworkShare is { } share)
+            config = config with { NetworkShare = share with { Password = IntegrationSecrets.Protect(Protector(protection, share), share.Password) } };
+        var value = JsonSerializer.Serialize(config);
+        var now = DateTime.UtcNow;
+        var key = ScheduledBackupKeys.Config;
+        if (expected == null)
+            return await context.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO dms_app_settings (key, value, updated_at, updated_by_id)
+                VALUES ({key}, {value}, {now}, {userId}) ON CONFLICT (key) DO NOTHING
+                """) == 1;
+        return await context.AppSettings.Where(s => s.Key == key && s.Value == expected)
+            .ExecuteUpdateAsync(set => set.SetProperty(s => s.Value, value).SetProperty(s => s.UpdatedAt, now)
+                .SetProperty(s => s.UpdatedById, userId)) == 1;
     }
 
     private static bool TimeHasPassed(DateTime now, string configTime)

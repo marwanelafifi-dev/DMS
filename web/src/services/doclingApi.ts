@@ -1,3 +1,5 @@
+import { getSessionToken } from '../utils/api';
+
 export interface ParsedDocument {
   id: number;
   document_id?: string | null;
@@ -8,10 +10,13 @@ export interface ParsedDocument {
 
 export type ConvertedDocument = Pick<ParsedDocument, 'filename' | 'content'>;
 
-// Keep parser traffic on the application's own origin. nginx proxies /ocr/
-// to the private ocr-rag container, so remote users never try to contact a
-// parser running on their own workstation via 127.0.0.1.
-const DOCLING_API_ORIGIN = '/ocr';
+const DOCLING_API_ORIGIN = '/api/ocr';
+
+function parserRequest(path: string, options: RequestInit = {}) {
+  const token = getSessionToken();
+  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+  return fetch(`${DOCLING_API_ORIGIN}/${path}`, { ...options, headers });
+}
 
 async function readJsonResponse<T>(response: Response): Promise<T> {
   if (response.ok) return response.json() as Promise<T>;
@@ -38,7 +43,7 @@ export const doclingApi = {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), HEALTH_CHECK_TIMEOUT_MS);
     try {
-      const response = await fetch(`${DOCLING_API_ORIGIN}/health`, { signal: controller.signal });
+      const response = await parserRequest('status', { signal: controller.signal });
       return response.ok;
     } catch {
       return false;
@@ -47,27 +52,12 @@ export const doclingApi = {
     }
   },
 
-  async uploadDocument(file: File, documentId: string): Promise<ParsedDocument> {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('document_id', documentId);
-
-    const response = await fetch(
-      `${DOCLING_API_ORIGIN}/api/documents/upload`,
-      {
-        method: 'POST',
-        body: formData,
-      },
-    );
-    return readJsonResponse<ParsedDocument>(response);
-  },
-
   async convertDocument(file: File, signal?: AbortSignal): Promise<ConvertedDocument> {
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await fetch(
-      `${DOCLING_API_ORIGIN}/api/documents/convert`,
+    const response = await parserRequest(
+      'convert',
       {
         method: 'POST',
         body: formData,
@@ -81,8 +71,8 @@ export const doclingApi = {
     const formData = new FormData();
     formData.append('file', file, filename);
 
-    const response = await fetch(
-      `${DOCLING_API_ORIGIN}/api/documents/convert-to-pdf`,
+    const response = await parserRequest(
+      'convert-to-pdf',
       {
         method: 'POST',
         body: formData,
@@ -106,8 +96,8 @@ export const doclingApi = {
 
   async searchDocuments(query: string, signal?: AbortSignal): Promise<ParsedDocument[]> {
     const params = new URLSearchParams({ q: query });
-    const response = await fetch(
-      `${DOCLING_API_ORIGIN}/api/documents/search?${params.toString()}`,
+    const response = await parserRequest(
+      `search?${params.toString()}`,
       { signal },
     );
     return readJsonResponse<ParsedDocument[]>(response);

@@ -1,8 +1,13 @@
+import { Blob as NativeBlob } from 'node:buffer';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '../../utils/api';
 import { LegacyMetadataHistoryAction } from './LegacyMetadataHistoryAction';
+
+vi.mock('./PdfJsViewer', () => ({
+  PdfJsViewer: () => <div aria-label="Historical PDF viewer" />,
+}));
 
 const documentId = '4f4cdd06-0ce3-556a-8232-b199898d1941';
 const fileName = 'Third_MDR.docx';
@@ -175,7 +180,7 @@ describe('LegacyMetadataHistoryAction', () => {
     };
     vi.mocked(apiClient.getLegacyMetadataHistory).mockResolvedValue({ success: true, data: pdfHistory });
     const fileFetch = vi.spyOn(apiClient, 'getLegacyContentFile').mockResolvedValue({
-      blob: new Blob(['pdf'], { type: 'application/pdf' }),
+      blob: new NativeBlob(['%PDF-1.7\n'], { type: 'application/pdf' }) as unknown as Blob,
       fileName: 'legacy-review.pdf',
     });
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
@@ -185,7 +190,8 @@ describe('LegacyMetadataHistoryAction', () => {
     await user.click(screen.getByRole('button', { name: 'View legacy-review.pdf' }));
 
     const previewDialog = await screen.findByRole('dialog', { name: 'Preview legacy-review.pdf' });
-    expect(previewDialog.querySelector('iframe[title="legacy-review.pdf"]')).toBeInTheDocument();
+    expect(await within(previewDialog).findByLabelText('Historical PDF viewer')).toBeInTheDocument();
+    expect(previewDialog.querySelector('iframe')).toBeNull();
     expect(fileFetch).toHaveBeenCalledWith(documentId, 349, 'view');
     expect(openSpy).not.toHaveBeenCalled();
   });

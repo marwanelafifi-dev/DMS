@@ -238,7 +238,7 @@ public class ReminderService(DmsContext context, AuditService auditService, Noti
         }
     }
 
-    public async Task<List<object>> GetPendingRemindersAsync(int limit = 100)
+    public async Task<List<object>> GetPendingRemindersAsync(Guid userId, bool canViewAll, int limit)
     {
         try
         {
@@ -249,7 +249,7 @@ public class ReminderService(DmsContext context, AuditService auditService, Noti
             var pending = await context.Reminders
                 // Existing reminders are retained as history, but they are not
                 // deliverable after the linked task has been completed.
-                .Where(r => !r.IsSent && r.DueDate <= now && r.Task != null &&
+                .Where(r => (canViewAll || r.RecipientId == userId) && !r.IsSent && r.DueDate <= now && r.Task != null &&
                     r.Task.Status != "completed" && r.Task.Status != "done")
                 .OrderBy(r => r.DueDate)
                 .Take(limit)
@@ -340,14 +340,14 @@ public class ReminderService(DmsContext context, AuditService auditService, Noti
 
     // Marks a single reminder as sent. Distinct from SendPendingRemindersAsync, which is the
     // Hangfire sweep over every due reminder — this backs the per-row "send now" action.
-    public async Task<ReminderResult> MarkReminderSentAsync(Guid reminderId, Guid actorUserId)
+    public async Task<ReminderResult> MarkReminderSentAsync(Guid reminderId, Guid actorUserId, bool canManageAll)
     {
         try
         {
             var reminder = await context.Reminders.AsNoTracking()
                 .Include(r => r.Recipient)
                 .Include(r => r.Task)
-                .FirstOrDefaultAsync(r => r.ReminderId == reminderId);
+                .FirstOrDefaultAsync(r => r.ReminderId == reminderId && (canManageAll || r.RecipientId == actorUserId));
 
             if (reminder == null)
                 return ReminderResult.NotFound("Reminder not found");
@@ -379,11 +379,11 @@ public class ReminderService(DmsContext context, AuditService auditService, Noti
         }
     }
 
-    public async Task<ReminderResult> DeleteReminderAsync(Guid reminderId, Guid actorUserId)
+    public async Task<ReminderResult> DeleteReminderAsync(Guid reminderId, Guid actorUserId, bool canManageAll)
     {
         try
         {
-            var reminder = await context.Reminders.FirstOrDefaultAsync(r => r.ReminderId == reminderId);
+            var reminder = await context.Reminders.FirstOrDefaultAsync(r => r.ReminderId == reminderId && (canManageAll || r.RecipientId == actorUserId));
             if (reminder == null)
                 return ReminderResult.NotFound("Reminder not found");
 

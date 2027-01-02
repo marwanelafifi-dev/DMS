@@ -5,14 +5,14 @@ import shutil
 import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 from contextlib import closing
 from pathlib import Path
+from uuid import UUID
 
-from docling.document_converter import DocumentConverter
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 
 
 logger = logging.getLogger("dms.preview")
@@ -29,7 +29,12 @@ PREVIEW_CACHE_MAX_BYTES = int(
     os.environ.get("DMS_PREVIEW_CACHE_MAX_BYTES", str(5 * 1024 * 1024 * 1024))
 )
 
-converter = DocumentConverter()
+MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_TEXT_BYTES = 2 * 1024 * 1024
+MAX_PDF_BYTES = 100 * 1024 * 1024
+INDEX_MAX_BYTES = int(os.environ.get("DMS_OCR_INDEX_MAX_BYTES", str(5 * 1024**3)))
+DOCLING_TIMEOUT = int(os.environ.get("DMS_DOCLING_TIMEOUT_SECONDS", "180"))
+_docling_slots = threading.BoundedSemaphore(int(os.environ.get("DMS_DOCLING_MAX_CONCURRENT", "1")))
 
 # Headless LibreOffice conversions don't scale by just launching more of them at
 # once — under real concurrent load, enough simultaneous `soffice` instances make
@@ -64,13 +69,6 @@ class PreviewCacheLockEntry:
 _preview_cache_locks: dict[str, PreviewCacheLockEntry] = {}
 
 app = FastAPI(title="DMS Local Document Parsing Service", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 
 def initialize_database() -> None:
@@ -152,6 +150,8 @@ PREVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 def read_cached_pdf(cache_path: Path) -> bytes | None:
     with _preview_cache_storage_guard:
         try:
+            if cache_path.stat().st_size > MAX_PDF_BYTES:
+                return None
             cached_pdf = cache_path.read_bytes()
         except OSError:
             return None
@@ -231,7 +231,36 @@ def release_preview_cache_lock(cache_key: str, entry: PreviewCacheLockEntry) -> 
             _preview_cache_locks.pop(cache_key, None)
 
 
+def convert_text(source: Path) -> str:
+    with tempfile.TemporaryDirectory() as directory:
+        result = Path(directory) / "result.md"
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).with_name("convert_text.py")), str(source),
+             str(result), str(MAX_FILE_BYTES), "1000", str(MAX_TEXT_BYTES)],
+            start_new_session=True,
+        )
+        try:
+            status = process.wait(timeout=DOCLING_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise HTTPException(status_code=504, detail="Text conversion timed out.")
+        if status == 2:
+            raise HTTPException(status_code=413, detail="Extracted text exceeds the size limit.")
+        if status != 0:
+            raise HTTPException(status_code=422, detail="The file could not be converted.")
+        return result.read_text(encoding="utf-8")
+
+
+def check_upload_size(file: UploadFile) -> None:
+    if file.size is None or file.size > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds the conversion size limit.")
+
+
 def convert_uploaded_file(file: UploadFile) -> tuple[str, str]:
+    check_upload_size(file)
+    if not _docling_slots.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="The text parser is busy. Try again shortly.")
     filename = Path(file.filename or "document").name
     suffix = Path(filename).suffix
     temporary_path: Path | None = None
@@ -241,16 +270,18 @@ def convert_uploaded_file(file: UploadFile) -> tuple[str, str]:
             temporary_path = Path(temporary_file.name)
             shutil.copyfileobj(file.file, temporary_file)
 
-        result = converter.convert(temporary_path)
-        markdown_content = result.document.export_to_markdown()
+        markdown_content = convert_text(temporary_path)
+    except HTTPException:
+        raise
     except Exception as error:
         raise HTTPException(
             status_code=500,
-            detail=f"Document conversion failed: {error}",
+            detail="Document conversion failed.",
         ) from error
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+        _docling_slots.release()
 
     return filename, markdown_content
 
@@ -268,6 +299,7 @@ def convert_to_pdf(file: UploadFile = File(...)) -> Response:
     same pdf.js viewer it already uses for real .pdf uploads — true layout,
     fonts, images, and tables instead of the old plain-text reconstruction.
     """
+    check_upload_size(file)
     filename = Path(file.filename or "document").name
     work_dir = Path(tempfile.mkdtemp(prefix="lo_convert_"))
     profile_dir: Path | None = None
@@ -358,9 +390,11 @@ def convert_to_pdf(file: UploadFile = File(...)) -> Response:
         if returncode != 0 or not pdf_path.exists():
             raise HTTPException(
                 status_code=500,
-                detail=f"PDF conversion failed: {stderr or stdout}",
+                detail="The file could not be converted to PDF.",
             )
 
+        if pdf_path.stat().st_size > MAX_PDF_BYTES:
+            raise HTTPException(status_code=413, detail="Converted PDF exceeds the size limit.")
         pdf_bytes = pdf_path.read_bytes()
         write_cached_pdf(cache_path, pdf_bytes)
     finally:
@@ -388,22 +422,30 @@ def convert_document(file: UploadFile = File(...)) -> dict[str, str]:
 @app.post("/api/documents/upload")
 def upload_document(
     file: UploadFile = File(...),
-    document_id: str | None = Form(default=None),
-    version_id: str | None = Form(default=None),
+    document_id: UUID = Form(...),
+    version_id: UUID = Form(...),
 ) -> dict[str, int | str | None]:
     filename, markdown_content = convert_uploaded_file(file)
     with closing(sqlite3.connect(DATABASE_PATH)) as connection:
-        cursor = connection.execute(
-            "INSERT INTO documents (document_id, version_id, filename, content) VALUES (?, ?, ?, ?)",
-            (document_id, version_id, filename, markdown_content),
-        )
-        doc_id = cursor.lastrowid
-        connection.commit()
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+        connection.execute(f"PRAGMA max_page_count={max(1, INDEX_MAX_BYTES // page_size)}")
+        try:
+            with connection:
+                connection.execute("DELETE FROM documents WHERE document_id = ?", (str(document_id),))
+                cursor = connection.execute(
+                    "INSERT INTO documents (document_id, version_id, filename, content) VALUES (?, ?, ?, ?)",
+                    (str(document_id), str(version_id), filename, markdown_content),
+                )
+                doc_id = cursor.lastrowid
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode == sqlite3.SQLITE_FULL:
+                raise HTTPException(status_code=507, detail="The OCR index is full.") from error
+            raise
 
     return {
         "id": int(doc_id),
-        "document_id": document_id,
-        "version_id": version_id,
+        "document_id": str(document_id),
+        "version_id": str(version_id),
         "filename": filename,
         "content": markdown_content,
     }
@@ -435,7 +477,7 @@ def build_fts5_match_query(term: str) -> str | None:
 
 
 @app.get("/api/documents/search")
-def search_documents(q: str = Query(...)) -> list[dict[str, int | str | float | None]]:
+def search_documents(q: str = Query(..., min_length=1, max_length=256)) -> list[dict[str, int | str | float | None]]:
     with closing(sqlite3.connect(DATABASE_PATH)) as connection:
         connection.row_factory = sqlite3.Row
 
@@ -451,10 +493,10 @@ def search_documents(q: str = Query(...)) -> list[dict[str, int | str | float | 
                 # second layer over the already-materialized `rank` column.
                 rows = connection.execute(
                     """
-                    SELECT id, document_id, filename, content, created_at, rank
+                    SELECT id, document_id, version_id, filename, content, created_at, rank
                     FROM (
                         SELECT
-                            id, document_id, filename, content, created_at, rank,
+                            id, document_id, version_id, filename, content, created_at, rank,
                             ROW_NUMBER() OVER (
                                 PARTITION BY document_id
                                 ORDER BY id DESC
@@ -463,6 +505,7 @@ def search_documents(q: str = Query(...)) -> list[dict[str, int | str | float | 
                             SELECT
                                 d.id AS id,
                                 d.document_id AS document_id,
+                                d.version_id AS version_id,
                                 d.filename AS filename,
                                 d.content AS content,
                                 d.created_at AS created_at,
@@ -487,7 +530,7 @@ def search_documents(q: str = Query(...)) -> list[dict[str, int | str | float | 
 
         rows = connection.execute(
             """
-            SELECT id, document_id, filename, content, created_at, NULL AS rank
+            SELECT id, document_id, version_id, filename, content, created_at, NULL AS rank
             FROM documents
             WHERE content LIKE ? COLLATE NOCASE
             ORDER BY created_at DESC, id DESC

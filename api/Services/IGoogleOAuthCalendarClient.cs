@@ -20,13 +20,7 @@ public record GoogleCalendarEventSummary(
 // throws a clear error until all three are set, so a missing config never looks
 // like a silent no-op.
 //
-// SECURITY NOTE for the OAuth callback: the `state` parameter passed through
-// GoogleCalendarController.Connect/Callback currently carries the raw user ID.
-// That is enough to prove "sync for this user" once Google redirects back, but
-// it does NOT protect against CSRF (an attacker could trick a victim's browser
-// into completing an OAuth flow initiated with a different state). Before
-// shipping this to production, replace it with a short-lived, server-generated
-// nonce stored against the user's session and validated on callback.
+// The caller supplies a single-use state bound to the initiating DMS session.
 public interface IGoogleOAuthCalendarClient
 {
     bool IsConfigured { get; }

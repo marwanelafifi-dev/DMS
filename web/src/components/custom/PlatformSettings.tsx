@@ -387,7 +387,7 @@ export function PlatformSettings() {
           <div className="flex items-center justify-between pb-1">
             <div>
               <p className="text-sm font-medium text-[#26334d] dark:text-white">Password Expiry</p>
-              <p className="text-xs text-[#718198]">Force users to reset their password periodically</p>
+              <p className="text-xs text-[#718198]">Require a new local password every 90 days</p>
             </div>
             <Toggle checked={security.passwordExpiry} onChange={(v) => setSecurity({ ...security, passwordExpiry: v })} />
           </div>

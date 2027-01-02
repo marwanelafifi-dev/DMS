@@ -308,7 +308,7 @@ export const PdfJsViewer = forwardRef<PdfJsViewerHandle, PdfJsViewerProps>(funct
     pageContainerRefs.current = new Map();
     pageTextLayerRefs.current = new Map();
 
-    const loadingTask = getDocument(url);
+    const loadingTask = getDocument({ url, isEvalSupported: false });
     loadingTask.promise.then((doc) => {
       if (cancelled) {
         void doc.destroy();

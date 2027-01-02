@@ -3,7 +3,6 @@ using DMS.Api.Models;
 using DMS.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Text.Json;
 using static DMS.Api.Services.AuditActions;
 
 namespace DMS.Api.Controllers;
@@ -17,6 +16,9 @@ namespace DMS.Api.Controllers;
 [Route("api/email-config")]
 public class EmailConfigController(DmsContext context, EmailService emailService, AuditService auditService, ILogger<EmailConfigController> logger) : BaseController
 {
+    internal static object Redacted(EmailNotificationConfig config) =>
+        new { config.Method, config.Email, config.SenderName, config.IsConfigured, config.Host, config.Port };
+
     [HttpGet("notifications-enabled")]
     public async Task<ActionResult<object>> GetNotificationsEnabled()
     {
@@ -54,8 +56,10 @@ public class EmailConfigController(DmsContext context, EmailService emailService
     [HttpGet]
     public async Task<ActionResult<object>> GetConfig()
     {
+        if ((await GetPageAccessRoleAsync(context, GetCurrentUserId()))?.BypassFolderPermissions != true)
+            return StatusCode(403);
         var config = await emailService.LoadConfigAsync();
-        return Ok(new { success = true, data = config });
+        return Ok(new { success = true, data = Redacted(config) });
     }
 
     [HttpPut]
@@ -78,7 +82,8 @@ public class EmailConfigController(DmsContext context, EmailService emailService
                 context.AppSettings.Add(setting);
             }
 
-            setting.Value = JsonSerializer.Serialize(req);
+            req = await emailService.ResolveSubmittedConfigAsync(req);
+            setting.Value = emailService.SerializeConfig(req);
             setting.UpdatedAt = DateTime.UtcNow;
             setting.UpdatedById = userId;
             await context.SaveChangesAsync();
@@ -87,7 +92,11 @@ public class EmailConfigController(DmsContext context, EmailService emailService
 
             logger.LogInformation("Email notification config updated ({Method}) by {UserId}", req.Method, userId);
 
-            return Ok(new { success = true, data = req });
+            return Ok(new { success = true, data = Redacted(req) });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { success = false, error = ex.Message });
         }
         catch (Exception ex)
         {
@@ -117,6 +126,7 @@ public class EmailConfigController(DmsContext context, EmailService emailService
                 "#3f8bca",
                 """<p style="margin:0;font-size:14px;color:#3c4043;">This is a test email from the Si-Ware DMS Notification Configuration page. If you received this, your settings are working.</p>""");
 
+            req = await emailService.ResolveSubmittedConfigAsync(req);
             var (success, error) = await emailService.SendWithConfigAsync(req, recipient.Email, "Si-Ware DMS — Test email", html,
                 new EmailDeliveryAudit(userId, "smtp_test", userId));
 
@@ -124,6 +134,10 @@ public class EmailConfigController(DmsContext context, EmailService emailService
                 return BadRequest(new { success = false, error = error ?? "Failed to send test email" });
 
             return Ok(new { success = true, message = $"Test email sent to {recipient.Email}" });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { success = false, error = ex.Message });
         }
         catch (Exception ex)
         {

@@ -8,21 +8,9 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import ANY, patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
-
-
-class _FakeDocument:
-    def __init__(self, markdown: str) -> None:
-        self._markdown = markdown
-
-    def export_to_markdown(self) -> str:
-        return self._markdown
-
-
-class _FakeConversionResult:
-    def __init__(self, markdown: str) -> None:
-        self.document = _FakeDocument(markdown)
 
 
 class _RecordingConverter:
@@ -31,10 +19,10 @@ class _RecordingConverter:
         self.converted_path: Path | None = None
         self.file_existed_during_conversion = False
 
-    def convert(self, source: str | Path) -> _FakeConversionResult:
+    def __call__(self, source: str | Path) -> str:
         self.converted_path = Path(source)
         self.file_existed_during_conversion = self.converted_path.exists()
-        return _FakeConversionResult(self.markdown)
+        return self.markdown
 
 
 class _FakeLibreOfficeProcess:
@@ -82,12 +70,44 @@ class DocumentParsingApiTests(unittest.TestCase):
         os.environ.pop("DMS_DB_PATH", None)
         os.environ.pop("DMS_PREVIEW_CACHE_DIR", None)
 
+    def setUp(self) -> None:
+        convert_text = self.main.convert_text
+        self.addCleanup(setattr, self.main, "convert_text", convert_text)
+
+    def test_text_conversion_enforces_byte_and_concurrency_limits(self) -> None:
+        files = {"file": ("normal.txt", b"hello world", "text/plain")}
+        with patch.object(self.main, "MAX_FILE_BYTES", 4):
+            self.assertEqual(self.client.post("/api/documents/convert", files=files).status_code, 413)
+        self.main._docling_slots.acquire()
+        try:
+            self.assertEqual(self.client.post("/api/documents/convert", files=files).status_code, 503)
+        finally:
+            self.main._docling_slots.release()
+
+    def test_indexing_requires_file_identity(self) -> None:
+        response = self.client.post("/api/documents/upload", files={"file": ("sample.txt", b"hello", "text/plain")})
+        self.assertEqual(response.status_code, 422)
+
+    def test_failed_index_replacement_preserves_previous_version(self) -> None:
+        ids = {"document_id": str(uuid4()), "version_id": str(uuid4())}
+        files = {"file": ("sample.txt", b"hello", "text/plain")}
+        self.main.convert_text = _RecordingConverter("current text")
+        self.assertEqual(self.client.post("/api/documents/upload", files=files, data=ids).status_code, 200)
+        self.main.convert_text = _RecordingConverter("next version text " * 32_000)
+        with patch.object(self.main, "INDEX_MAX_BYTES", 4096):
+            response = self.client.post("/api/documents/upload", files=files, data={**ids, "version_id": str(uuid4())})
+        self.assertEqual(response.status_code, 507)
+        current = self.client.get(f"/api/documents/by-document/{ids['document_id']}").json()
+        self.assertEqual(current["version_id"], ids["version_id"])
+        self.assertEqual(current["content"], "current text")
+
     def test_upload_converts_to_markdown_and_removes_the_temporary_file(self) -> None:
         converter = _RecordingConverter("# Parsed policy\n\nLocal document content.")
-        self.main.converter = converter
+        self.main.convert_text = converter
 
         response = self.client.post(
             "/api/documents/upload",
+            data={"document_id": str(uuid4()), "version_id": str(uuid4())},
             files={"file": ("quality-policy.pdf", b"%PDF-local-test", "application/pdf")},
         )
 
@@ -124,6 +144,7 @@ class DocumentParsingApiTests(unittest.TestCase):
         ):
             response = self.client.post(
                 "/api/documents/upload",
+                data={"document_id": str(uuid4()), "version_id": str(uuid4())},
                 files={"file": ("broken.pdf", b"%PDF-broken", "application/pdf")},
             )
 
@@ -132,11 +153,12 @@ class DocumentParsingApiTests(unittest.TestCase):
         self.assertFalse(created_path.exists())
 
     def test_search_returns_documents_matching_parsed_content(self) -> None:
-        self.main.converter = _RecordingConverter(
+        self.main.convert_text = _RecordingConverter(
             "# Calibration record\n\nUnique local torque verification phrase."
         )
         upload_response = self.client.post(
             "/api/documents/upload",
+            data={"document_id": str(uuid4()), "version_id": str(uuid4())},
             files={"file": ("calibration-record.docx", b"local-docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
         uploaded = upload_response.json()
@@ -152,7 +174,8 @@ class DocumentParsingApiTests(unittest.TestCase):
             [
                 {
                     "id": uploaded["id"],
-                    "document_id": None,
+                    "document_id": uploaded["document_id"],
+                    "version_id": uploaded["version_id"],
                     "filename": "calibration-record.docx",
                     "content": "# Calibration record\n\nUnique local torque verification phrase.",
                     "created_at": ANY,
@@ -162,19 +185,21 @@ class DocumentParsingApiTests(unittest.TestCase):
         )
 
     def test_search_ranks_filename_matches_above_content_only_matches(self) -> None:
-        self.main.converter = _RecordingConverter(
+        self.main.convert_text = _RecordingConverter(
             "Unrelated administrative note with no relevant zqrelevance keyword at all."
         )
         self.client.post(
             "/api/documents/upload",
+            data={"document_id": str(uuid4()), "version_id": str(uuid4())},
             files={"file": ("zqrelevance-spec.docx", b"a", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
 
-        self.main.converter = _RecordingConverter(
+        self.main.convert_text = _RecordingConverter(
             "Detailed zqrelevance calibration verification procedure described here."
         )
         self.client.post(
             "/api/documents/upload",
+            data={"document_id": str(uuid4()), "version_id": str(uuid4())},
             files={"file": ("meeting-notes.docx", b"b", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
 
@@ -188,32 +213,33 @@ class DocumentParsingApiTests(unittest.TestCase):
         self.assertGreater(results[0]["rank"], results[1]["rank"])
 
     def test_search_deduplicates_to_the_newest_row_per_document(self) -> None:
-        self.main.converter = _RecordingConverter("Old zzyzxaudit finding text.")
+        self.main.convert_text = _RecordingConverter("Old zzyzxaudit finding text.")
         self.client.post(
             "/api/documents/upload",
             files={"file": ("audit-v1.docx", b"a", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"document_id": "dedup-audit-document"},
+            data={"document_id": "9c3a76da-15a0-4c2a-99bc-4ad79ed58f4d", "version_id": str(uuid4())},
         )
 
-        self.main.converter = _RecordingConverter("Current zzyzxaudit finding text, refreshed.")
+        self.main.convert_text = _RecordingConverter("Current zzyzxaudit finding text, refreshed.")
         latest = self.client.post(
             "/api/documents/upload",
             files={"file": ("audit-v2.docx", b"b", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"document_id": "dedup-audit-document"},
+            data={"document_id": "9c3a76da-15a0-4c2a-99bc-4ad79ed58f4d", "version_id": str(uuid4())},
         )
 
         response = self.client.get("/api/documents/search", params={"q": "zzyzxaudit"})
 
         self.assertEqual(response.status_code, 200)
-        matches = [item for item in response.json() if item["document_id"] == "dedup-audit-document"]
+        matches = [item for item in response.json() if item["document_id"] == "9c3a76da-15a0-4c2a-99bc-4ad79ed58f4d"]
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0]["id"], latest.json()["id"])
         self.assertEqual(matches[0]["content"], "Current zzyzxaudit finding text, refreshed.")
 
     def test_search_falls_back_to_substring_matching_when_fts5_is_unavailable(self) -> None:
-        self.main.converter = _RecordingConverter("Contains the zqfallback marker phrase.")
+        self.main.convert_text = _RecordingConverter("Contains the zqfallback marker phrase.")
         self.client.post(
             "/api/documents/upload",
+            data={"document_id": str(uuid4()), "version_id": str(uuid4())},
             files={"file": ("fallback-check.docx", b"a", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
         )
 
@@ -231,23 +257,23 @@ class DocumentParsingApiTests(unittest.TestCase):
         self.assertIsNone(results[0]["rank"])
 
     def test_document_lookup_returns_only_the_newest_exact_document_index(self) -> None:
-        self.main.converter = _RecordingConverter("# First indexed version")
+        self.main.convert_text = _RecordingConverter("# First indexed version")
         first = self.client.post(
             "/api/documents/upload",
             files={"file": ("incident-plan-v1.docx", b"first", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"document_id": "incident-response-plan"},
+            data={"document_id": "5025ac4f-b8cb-4417-9b64-5bbdee0c27bf", "version_id": str(uuid4())},
         )
         self.assertEqual(first.status_code, 200)
 
-        self.main.converter = _RecordingConverter("# Current incident response plan")
+        self.main.convert_text = _RecordingConverter("# Current incident response plan")
         latest = self.client.post(
             "/api/documents/upload",
             files={"file": ("incident-plan-v2.docx", b"second", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"document_id": "incident-response-plan"},
+            data={"document_id": "5025ac4f-b8cb-4417-9b64-5bbdee0c27bf", "version_id": str(uuid4())},
         )
         self.assertEqual(latest.status_code, 200)
 
-        response = self.client.get("/api/documents/by-document/incident-response-plan")
+        response = self.client.get("/api/documents/by-document/5025ac4f-b8cb-4417-9b64-5bbdee0c27bf")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["id"], latest.json()["id"])
@@ -258,36 +284,36 @@ class DocumentParsingApiTests(unittest.TestCase):
         )
 
     def test_index_inventory_tracks_the_newest_dms_version(self) -> None:
-        self.main.converter = _RecordingConverter("# Version-aware OCR")
+        self.main.convert_text = _RecordingConverter("# Version-aware OCR")
         response = self.client.post(
             "/api/documents/upload",
             files={"file": ("version-aware.docx", b"versioned", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"document_id": "version-aware-document", "version_id": "version-42"},
+            data={"document_id": "65bf7ecd-47bf-4e37-8b80-0b2ad0f2340b", "version_id": "4f190af3-e1e7-4ac8-99b1-cfacd3390fdc"},
         )
         self.assertEqual(response.status_code, 200)
         inventory = self.client.get("/api/documents/index-inventory")
         self.assertEqual(inventory.status_code, 200)
         self.assertIn(
-            {"document_id": "version-aware-document", "version_id": "version-42"},
+            {"document_id": "65bf7ecd-47bf-4e37-8b80-0b2ad0f2340b", "version_id": "4f190af3-e1e7-4ac8-99b1-cfacd3390fdc"},
             inventory.json(),
         )
 
     def test_delete_removes_only_the_requested_document_index(self) -> None:
-        self.main.converter = _RecordingConverter("# Indexed content\n\nUnique purge phrase.")
+        self.main.convert_text = _RecordingConverter("# Indexed content\n\nUnique purge phrase.")
         first = self.client.post(
             "/api/documents/upload",
             files={"file": ("first.docx", b"first", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"document_id": "document-to-purge"},
+            data={"document_id": "084c2198-aa86-4dbd-a0ee-d8bd9f3db18c", "version_id": str(uuid4())},
         )
         second = self.client.post(
             "/api/documents/upload",
             files={"file": ("second.docx", b"second", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"document_id": "document-to-keep"},
+            data={"document_id": "10391033-eba2-4a28-b2b5-a44e477a5162", "version_id": str(uuid4())},
         )
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
 
-        response = self.client.delete("/api/documents/document-to-purge")
+        response = self.client.delete("/api/documents/084c2198-aa86-4dbd-a0ee-d8bd9f3db18c")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"success": True, "deleted": 1})
@@ -295,10 +321,10 @@ class DocumentParsingApiTests(unittest.TestCase):
             "/api/documents/search",
             params={"q": "Unique purge phrase"},
         ).json()
-        self.assertEqual([item["document_id"] for item in remaining], ["document-to-keep"])
+        self.assertEqual([item["document_id"] for item in remaining], ["10391033-eba2-4a28-b2b5-a44e477a5162"])
 
     def test_convert_returns_markdown_without_adding_a_search_record(self) -> None:
-        self.main.converter = _RecordingConverter(
+        self.main.convert_text = _RecordingConverter(
             "# Preview only\n\nThis conversion must not be indexed."
         )
 
@@ -381,7 +407,7 @@ class DocumentParsingApiTests(unittest.TestCase):
             ["HIT", "MISS"],
         )
 
-    def test_cors_allows_the_local_frontend_to_upload(self) -> None:
+    def test_private_worker_has_no_cross_origin_browser_gateway(self) -> None:
         response = self.client.options(
             "/api/documents/upload",
             headers={
@@ -390,8 +416,8 @@ class DocumentParsingApiTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["access-control-allow-origin"], "*")
+        self.assertEqual(response.status_code, 405)
+        self.assertNotIn("access-control-allow-origin", response.headers)
 
 
 if __name__ == "__main__":

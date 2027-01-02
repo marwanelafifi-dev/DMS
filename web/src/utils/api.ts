@@ -348,7 +348,7 @@ class APIClient {
     // singleton is created at module load (before login).
     this.client.interceptors.request.use((config) => {
       const token = getSessionToken();
-      if (token) {
+      if (token && !config.headers.Authorization) {
         config.headers.Authorization = `Bearer ${token}`;
       }
       return config;
@@ -385,6 +385,10 @@ class APIClient {
   async loginWithGoogle(idToken: string) {
     const { data } = await this.client.post<ApiResponse>('/auth/google', { idToken });
     return data;
+  }
+
+  async logout(token: string) {
+    await this.client.post('/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } });
   }
 
   async getCurrentSessionUser() {
@@ -1569,15 +1573,8 @@ class APIClient {
     URL.revokeObjectURL(url);
   }
 
-  async restoreDatabaseBackup(file: File) {
-    const formData = new FormData();
-    formData.append('file', file);
-    const { data } = await this.client.post<ApiResponse>('/database-backup/restore', formData);
-    return data;
-  }
-
   async getClearDataOptions() {
-    const { data } = await this.client.get<ApiResponse>('/database-backup/clear-options');
+    const { data } = await this.client.get<ApiResponse & { bulkClearEnabled: boolean }>('/database-backup/clear-options');
     return data;
   }
 

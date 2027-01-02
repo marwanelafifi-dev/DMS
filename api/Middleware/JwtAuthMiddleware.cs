@@ -8,28 +8,12 @@ namespace DMS.Api.Middleware;
 // rewrite the permission-checking logic that already trusts that header.
 public class JwtAuthMiddleware(RequestDelegate next, JwtTokenService jwtTokenService, ILogger<JwtAuthMiddleware> logger)
 {
-    private static readonly string[] PublicEndpoints =
-    {
-        "/health",
-        "/api/test",
-        "/api/miniotest",
-        "/api/databasetest",
-        "/api/auth/login",
-        "/api/auth/set-initial-password",
-        "/api/auth/google",
-        // Google redirects the user's browser here directly after OAuth consent —
-        // there is no Authorization header on that request.
-        "/api/googlecalendar/callback",
-        // The Login page needs its own branding config/logo before a session
-        // exists — see BrandingController.
-        "/api/branding",
-    };
-
     public async Task InvokeAsync(HttpContext context)
     {
         var path = context.Request.Path.Value ?? string.Empty;
 
-        if (PublicEndpoints.Any(endpoint => path.StartsWith(endpoint, StringComparison.OrdinalIgnoreCase)))
+        context.Request.Headers.Remove("X-User-Id");
+        if (RBACMiddleware.IsPublicEndpoint(path, context.Request.Method))
         {
             await next(context);
             return;
@@ -45,9 +29,9 @@ public class JwtAuthMiddleware(RequestDelegate next, JwtTokenService jwtTokenSer
         }
 
         var token = authHeader["Bearer ".Length..].Trim();
-        var userId = await jwtTokenService.ValidateTokenAndGetUserIdAsync(token);
+        var session = await jwtTokenService.ValidateAsync(token);
 
-        if (userId == null)
+        if (session == null)
         {
             logger.LogWarning("Invalid or expired session token for {Path}", path);
             context.Response.StatusCode = 401;
@@ -58,7 +42,8 @@ public class JwtAuthMiddleware(RequestDelegate next, JwtTokenService jwtTokenSer
         // RBACMiddleware (next in the pipeline) resolves the current user from this
         // header — overwrite whatever the client sent so the validated token is the
         // only source of truth, not anything the client could spoof.
-        context.Request.Headers["X-User-Id"] = userId.Value.ToString();
+        context.Request.Headers["X-User-Id"] = session.UserId.ToString();
+        context.Items[typeof(JwtTokenService.ValidatedSession)] = session;
 
         await next(context);
     }

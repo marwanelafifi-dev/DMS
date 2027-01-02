@@ -86,6 +86,15 @@ public class IsoEvidenceController(DmsContext context, AccessOverrideService acc
                 (document, owner) => new { document, owner.FullName })
             .ToListAsync();
 
+        if (!visibility.CanViewAll)
+        {
+            var readable = new HashSet<Guid>();
+            foreach (var row in documents)
+                if (await accessOverrideService.HasDocumentReadAccessAsync(userId, row.document.DocumentId, row.document.FolderId))
+                    readable.Add(row.document.DocumentId);
+            documents.RemoveAll(row => !readable.Contains(row.document.DocumentId));
+        }
+
         var activeCycleId = auditCycleId ?? await context.AuditCycles.Where(c => c.Standard == standard && c.Status == "active").Select(c => (Guid?)c.AuditCycleId).FirstOrDefaultAsync();
         var documentIds = documents.Select(row => row.document.DocumentId).ToList();
         // Evidence is cycle-specific at version level. Keep historic-cycle

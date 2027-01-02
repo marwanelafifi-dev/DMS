@@ -8,12 +8,17 @@ public class CheckoutService(DmsContext context, AuditService auditService, ILog
 {
     private const int CheckoutTimeoutMinutes = 60; // Automatic unlock after 1 hour
 
-    public async Task<CheckoutResult> CheckoutAsync(Guid versionId, Guid userId, string? reason = null)
+    internal static System.Linq.Expressions.Expression<Func<DmsDocumentVersion, bool>> VersionMatches(Guid documentId, Guid versionId) =>
+        version => version.DocumentId == documentId && version.VersionId == versionId;
+
+    private Task<DmsDocumentVersion?> FindVersionAsync(Guid documentId, Guid versionId) =>
+        context.DocumentVersions.FirstOrDefaultAsync(VersionMatches(documentId, versionId));
+
+    public async Task<CheckoutResult> CheckoutAsync(Guid documentId, Guid versionId, Guid userId, string? reason = null)
     {
         try
         {
-            var version = await context.DocumentVersions
-                .FirstOrDefaultAsync(v => v.VersionId == versionId);
+            var version = await FindVersionAsync(documentId, versionId);
 
             if (version == null)
                 return CheckoutResult.NotFound("Version not found");
@@ -65,12 +70,11 @@ public class CheckoutService(DmsContext context, AuditService auditService, ILog
         }
     }
 
-    public async Task<CheckoutResult> CheckinAsync(Guid versionId, Guid userId)
+    public async Task<CheckoutResult> CheckinAsync(Guid documentId, Guid versionId, Guid userId)
     {
         try
         {
-            var version = await context.DocumentVersions
-                .FirstOrDefaultAsync(v => v.VersionId == versionId);
+            var version = await FindVersionAsync(documentId, versionId);
 
             if (version == null)
                 return CheckoutResult.NotFound("Version not found");
@@ -120,12 +124,11 @@ public class CheckoutService(DmsContext context, AuditService auditService, ILog
     // Unlocks a version regardless of who checked it out — gated by the
     // AdminForceUnlock permission flag in DocumentsController, not by
     // ownership like CheckinAsync.
-    public async Task<CheckoutResult> ForceUnlockAsync(Guid versionId, Guid adminUserId)
+    public async Task<CheckoutResult> ForceUnlockAsync(Guid documentId, Guid versionId, Guid adminUserId)
     {
         try
         {
-            var version = await context.DocumentVersions
-                .FirstOrDefaultAsync(v => v.VersionId == versionId);
+            var version = await FindVersionAsync(documentId, versionId);
 
             if (version == null)
                 return CheckoutResult.NotFound("Version not found");
@@ -171,12 +174,11 @@ public class CheckoutService(DmsContext context, AuditService auditService, ILog
         }
     }
 
-    public async Task<object?> GetCheckoutStatusAsync(Guid versionId)
+    public async Task<object?> GetCheckoutStatusAsync(Guid documentId, Guid versionId)
     {
         try
         {
-            var version = await context.DocumentVersions
-                .FirstOrDefaultAsync(v => v.VersionId == versionId);
+            var version = await FindVersionAsync(documentId, versionId);
 
             if (version == null)
                 return null;

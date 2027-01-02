@@ -1,5 +1,6 @@
 // Run inside the isolated API container. Capture messages as local .eml files.
 using System.Net.Mail;
+using Microsoft.AspNetCore.DataProtection;
 using DMS.Api.Data;
 using DMS.Api.Models;
 using DMS.Api.Services;
@@ -53,7 +54,7 @@ Check(await db.AuditTrails.AnyAsync(e=>e.Action=="NOTIFICATION_SENT" && e.Metada
     e.Metadata.RootElement.GetProperty("RelatedId").GetString()==finding.TaskId.ToString() && e.Metadata.RootElement.GetProperty("RecipientId").GetString()==auditor.UserId.ToString()),"Missing captured Auditor email.");
 Console.WriteLine("Validation passed: both deadlines, duplicate suppression, Quality escalation, owner evaluation cutoff, CR email and Auditor P-CAR email captured locally.");
 
-sealed class PickupMail(IServiceScopeFactory scopes,IConfiguration config,string directory) : EmailService(scopes,config,NullLogger<EmailService>.Instance)
+sealed class PickupMail(IServiceScopeFactory scopes,IConfiguration config,string directory) : EmailService(scopes,config,NullLogger<EmailService>.Instance,new EphemeralDataProtectionProvider())
 {
     public override Task<EmailNotificationConfig> LoadConfigAsync() => Task.FromResult(new EmailNotificationConfig("test","sender@example.invalid",Guid.NewGuid().ToString(),"DMS validation"));
     protected override SmtpClient CreateMailClient(EmailNotificationConfig _) => new(){DeliveryMethod=SmtpDeliveryMethod.SpecifiedPickupDirectory,PickupDirectoryLocation=directory};

@@ -4,3 +4,5 @@ web/public/sample-files/*.pptx binary
 web/public/sample-files/*.pdf binary
 web/public/sample-files/*.png binary
 web/public/sample-files/*.jpg binary
+infra/db/init/*.sh text eol=lf
+scripts/stage-security-recovery.sh text eol=lf

@@ -17,6 +17,7 @@ export function Reminders() {
   const access = usePageAccess();
   const { openCurrentGuide } = usePageGuide();
   const canDeleteReminders = access?.canDeleteReminders === true;
+  const canManageReminder = (reminder: Reminder) => reminder.recipientId === DEV_USER_ID || access?.canManageAllTasks === true;
 
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -67,7 +68,7 @@ export function Reminders() {
           if (page === 1) totalPages = Math.max(1, result.totalPages ?? 1);
           if (cancelled) return;
         }
-        if (!cancelled) setTasks(allTasks.filter((task) => !['done', 'completed'].includes(String(task.status).trim().toLowerCase())));
+        if (!cancelled) setTasks(allTasks.filter((task) => task.canManage === true && !['done', 'completed'].includes(String(task.status).trim().toLowerCase())));
       } catch {
         if (!cancelled) setTasksError('Could not load tasks. Please try again.');
       } finally {
@@ -336,10 +337,10 @@ export function Reminders() {
                   </div>
 
                   <div className="flex gap-2 flex-shrink-0">
-                    {!reminder.isSent && (access?.canManageAllTasks || reminder.recipientId === DEV_USER_ID) && (
+                    {!reminder.isSent && canManageReminder(reminder) && (
                       <button type="button" onClick={(e) => { e.stopPropagation(); openEdit(reminder); }} className="p-2 hover:bg-blue-100 dark:hover:bg-blue-900/30 rounded transition-colors" title="Change send time" aria-label={`Change send time for ${reminderLabel(reminder)}`}><Pencil className="w-5 h-5 text-blue-600" /></button>
                     )}
-                    {!reminder.isSent && (
+                    {!reminder.isSent && canManageReminder(reminder) && (
                       <button
                         onClick={(e) => { e.stopPropagation(); handleSendReminder(reminder.reminderId); }}
                         className="inline-flex items-center gap-1 rounded px-2 py-1 text-sm font-medium text-green-700 hover:bg-green-100 dark:text-green-400 dark:hover:bg-green-900/30"
@@ -350,7 +351,7 @@ export function Reminders() {
                         Send now
                       </button>
                     )}
-                    {canDeleteReminders && (
+                    {canDeleteReminders && canManageReminder(reminder) && (
                       <button
                         onClick={(e) => { e.stopPropagation(); handleDeleteReminder(reminder.reminderId); }}
                         className="p-2 hover:bg-red-100 dark:hover:bg-red-900/30 rounded transition-colors"
@@ -547,12 +548,12 @@ export function Reminders() {
               </div>
 
               <div className="flex gap-2 justify-end pt-2 border-t border-gray-200 dark:border-navy-700">
-                {!viewingReminder.isSent && (
+                {!viewingReminder.isSent && canManageReminder(viewingReminder) && (
                   <Button data-guide-target={reminderTargets.send} variant="secondary" onClick={() => { handleSendReminder(viewingReminder.reminderId); setViewingReminder(null); }}>
                     Send now
                   </Button>
                 )}
-                {canDeleteReminders && (
+                {canDeleteReminders && canManageReminder(viewingReminder) && (
                   <Button data-guide-target={reminderTargets.delete} variant="danger" onClick={() => { handleDeleteReminder(viewingReminder.reminderId); setViewingReminder(null); }}>
                     Delete
                   </Button>

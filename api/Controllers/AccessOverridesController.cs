@@ -20,8 +20,8 @@ public class AccessOverridesController(DmsContext context, AuditService auditSer
     {
         try
         {
-            if (!folderId.HasValue && !documentId.HasValue)
-                return BadRequest(new { success = false, error = "folderId or documentId is required" });
+            if (folderId.HasValue == documentId.HasValue)
+                return BadRequest(new { success = false, error = "Exactly one of folderId or documentId is required" });
 
             // Real gap found live: a File Level override set from the Folder
             // Permissions modal cascades to every file inside that folder (by
@@ -34,10 +34,15 @@ public class AccessOverridesController(DmsContext context, AuditService auditSer
                 ? await context.Documents.Where(d => d.DocumentId == documentId).Select(d => (Guid?)d.FolderId).FirstOrDefaultAsync()
                 : null;
 
+            var userId = GetCurrentUserId();
+            var resolvedFolderId = folderId ?? inheritedFolderId;
+            if (!await CanManageAsync(userId, documentId, resolvedFolderId)) return StatusCode(StatusCodes.Status403Forbidden);
+            var includeInherited = inheritedFolderId.HasValue && await CanManageAsync(userId, null, inheritedFolderId);
+
             var overrides = await context.AccessOverrides
                 .Where(o => (folderId.HasValue && o.FolderId == folderId)
                     || (documentId.HasValue && o.DocumentId == documentId)
-                    || (inheritedFolderId.HasValue && o.FolderId == inheritedFolderId && o.DocumentId == null))
+                    || (includeInherited && o.FolderId == inheritedFolderId && o.DocumentId == null))
                 .OrderByDescending(o => o.CreatedAt)
                 .ToListAsync();
 
@@ -118,14 +123,7 @@ public class AccessOverridesController(DmsContext context, AuditService auditSer
             // Admin has it by default; anyone else needs an explicit override (which
             // only an Admin could have granted in the first place).
             var resolvedFolderId = req.FolderId ?? await ResolveFolderIdAsync(req.DocumentId);
-            var effectiveRole = await GetEffectiveRoleAsync(context, userId, resolvedFolderId);
-            var pageAccessRole = await GetPageAccessRoleAsync(context, userId);
-            var isAdmin = effectiveRole == FolderRoles.Admin;
-            var manageBaseline = req.FolderId.HasValue
-                ? isAdmin || pageAccessRole?.CanManageFolderPermissions == true
-                : isAdmin || pageAccessRole?.CanManageFilePermissions == true;
-            var manageAction = req.FolderId.HasValue ? AccessOverrideActions.ManagePermissions : AccessOverrideActions.FileManagePermissions;
-            if (!await accessOverrideService.ResolveAsync(userId, req.FolderId.HasValue ? null : req.DocumentId, resolvedFolderId, manageAction, manageBaseline))
+            if (!await CanManageAsync(userId, req.DocumentId, resolvedFolderId))
                 return StatusCode(403, new { success = false, error = "You don't have permission to manage File/Folder Permissions here" });
 
             if (req.TargetType == "User" && !await context.Users.AnyAsync(u => u.UserId == req.TargetId))
@@ -223,14 +221,7 @@ public class AccessOverridesController(DmsContext context, AuditService auditSer
 
             var userId = GetCurrentUserId();
             var resolvedFolderId = entity.FolderId ?? await ResolveFolderIdAsync(entity.DocumentId);
-            var effectiveRole = await GetEffectiveRoleAsync(context, userId, resolvedFolderId);
-            var pageAccessRole = await GetPageAccessRoleAsync(context, userId);
-            var isAdmin = effectiveRole == FolderRoles.Admin;
-            var manageBaseline = entity.FolderId.HasValue
-                ? isAdmin || pageAccessRole?.CanManageFolderPermissions == true
-                : isAdmin || pageAccessRole?.CanManageFilePermissions == true;
-            var manageAction = entity.FolderId.HasValue ? AccessOverrideActions.ManagePermissions : AccessOverrideActions.FileManagePermissions;
-            if (!await accessOverrideService.ResolveAsync(userId, entity.FolderId.HasValue ? null : entity.DocumentId, resolvedFolderId, manageAction, manageBaseline))
+            if (!await CanManageAsync(userId, entity.DocumentId, resolvedFolderId))
                 return StatusCode(403, new { success = false, error = "You don't have permission to manage File/Folder Permissions here" });
 
             context.AccessOverrides.Remove(entity);
@@ -259,6 +250,16 @@ public class AccessOverridesController(DmsContext context, AuditService auditSer
             logger.LogError(ex, "Error deleting access override {OverrideId}", id);
             return StatusCode(500, new { success = false, error = ex.Message });
         }
+    }
+
+    private async Task<bool> CanManageAsync(Guid userId, Guid? documentId, Guid? folderId)
+    {
+        if (!folderId.HasValue) return false;
+        var role = await GetEffectiveRoleAsync(context, userId, folderId);
+        var pageRole = await GetPageAccessRoleAsync(context, userId);
+        var baseline = role == FolderRoles.Admin || (documentId.HasValue ? pageRole?.CanManageFilePermissions == true : pageRole?.CanManageFolderPermissions == true);
+        var action = documentId.HasValue ? AccessOverrideActions.FileManagePermissions : AccessOverrideActions.ManagePermissions;
+        return await accessOverrideService.ResolveAsync(userId, documentId, folderId, action, baseline);
     }
 
     private async Task<Guid?> ResolveFolderIdAsync(Guid? documentId)

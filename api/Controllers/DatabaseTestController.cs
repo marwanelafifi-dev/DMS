@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace DMS.Api.Controllers;
 
 [ApiController]
+[DMS.Api.Middleware.DevelopmentOnly]
 [Route("api/[controller]")]
 public class DatabaseTestController(DmsContext context) : ControllerBase
 {

@@ -23,7 +23,7 @@ DMS/
 | :-------- | :-------------------------- | :--------------------------- |
 | web       | Frontend (nginx)            | http://localhost:5173        |
 | api       | .NET 8 API                  | http://localhost:8080/health |
-| ocr-rag   | OCR/RAG sidecar             | http://localhost:8000/health |
+| ocr-rag   | Private document parser    | `/api/ocr/status` (DMS session required) |
 | postgres  | Database                    | localhost:5432               |
 | minio     | Object storage + console    | http://localhost:9001        |
 | redis     | Cache / job state           | localhost:6379               |
@@ -36,7 +36,7 @@ DMS/
 ## Run locally (Stage 1 — Windows)
 
 ```bash
-cp .env.example .env      # then edit passwords
+cp .env.example .env      # set unique service credentials, including JWT_SECRET and DMS_API_DB_PASSWORD
 docker compose up --build
 ```
 
@@ -96,3 +96,5 @@ The same compose file runs unchanged; the pinned `cloudflared` container dials o
 ✅ **Phase 2 Frontend** — Professional UI, multi-format viewer, state management complete
 
 **Next:** Phase 3 — OCR integration + Workflow templates
+
+For an existing installation recovering from the January restore incident, follow the [Ubuntu incident recovery procedure](docs/SECURITY_RECOVERY.md).

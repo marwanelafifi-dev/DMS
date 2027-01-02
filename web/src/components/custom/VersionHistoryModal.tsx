@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { X, AlertCircle, ArrowLeft, Download, Eye, History, Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from '../ui';
 import { apiClient } from '../../utils/api';
@@ -11,6 +11,9 @@ import type { SpreadsheetSheet } from '../../fixtures/documentLibrary';
 import { ModalOverlay } from '../ui/ModalOverlay';
 import { usePageAccess } from '../../hooks/usePageAccess';
 
+import { pdfPreviewBlob } from '../../utils/pdfPreview';
+
+const PdfJsViewer = lazy(() => import('./PdfJsViewer').then(module => ({ default: module.PdfJsViewer })));
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const TEXT_EXTENSIONS = new Set(['txt', 'md', 'markdown', 'json', 'xml', 'log', 'csv']);
 // Word/PowerPoint render as a real PDF (LibreOffice via the OCR sidecar) —
@@ -126,7 +129,7 @@ export function VersionHistoryModal({ documentId, fileName, currentVersionId, on
       if (OFFICE_PDF_EXTENSIONS.has(listedExtension)) {
         try {
           const pdfBlob = await apiClient.getDocumentPreview(documentId, versionId);
-          const url = URL.createObjectURL(pdfBlob);
+          const url = URL.createObjectURL(await pdfPreviewBlob(pdfBlob));
           reviewObjectUrlRef.current = url;
           setReviewing({ versionLabel, content: { kind: 'pdf', url } });
           return;
@@ -138,7 +141,7 @@ export function VersionHistoryModal({ documentId, fileName, currentVersionId, on
       const extension = versionFileName.split('.').pop()?.toLowerCase() ?? '';
 
       if (IMAGE_EXTENSIONS.has(extension) || extension === 'pdf') {
-        const url = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(extension === 'pdf' ? await pdfPreviewBlob(blob) : blob);
         reviewObjectUrlRef.current = url;
         setReviewing({ versionLabel, content: { kind: extension === 'pdf' ? 'pdf' : 'image', url } });
         return;
@@ -157,7 +160,7 @@ export function VersionHistoryModal({ documentId, fileName, currentVersionId, on
         if (sidecarAvailable) {
           try {
             const pdfBlob = await doclingApi.convertToPdf(file, versionFileName);
-            const url = URL.createObjectURL(pdfBlob);
+            const url = URL.createObjectURL(await pdfPreviewBlob(pdfBlob));
             reviewObjectUrlRef.current = url;
             setReviewing({ versionLabel, content: { kind: 'pdf', url } });
             return;
@@ -278,7 +281,9 @@ export function VersionHistoryModal({ documentId, fileName, currentVersionId, on
               <img src={reviewing.content.url} alt={reviewing.versionLabel} className="mx-auto max-w-full rounded shadow" />
             )}
             {reviewing.content.kind === 'pdf' && (
-              <iframe src={reviewing.content.url} title={reviewing.versionLabel} className="h-full w-full rounded border-0 bg-white" />
+              <Suspense fallback={<div>Loading PDF…</div>}>
+                <PdfJsViewer url={reviewing.content.url} searchQuery="" />
+              </Suspense>
             )}
             {reviewing.content.kind === 'text' && (
               <pre className="whitespace-pre-wrap rounded border border-gray-200 bg-white p-4 text-sm text-navy-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white">{reviewing.content.content}</pre>

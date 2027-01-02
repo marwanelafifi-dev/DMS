@@ -135,11 +135,6 @@ describe('Document Library', () => {
         canManageBulkActions: true,
       },
     });
-    vi.spyOn(doclingApi, 'uploadDocument').mockImplementation(async (file) => ({
-      id: file.name.length,
-      filename: file.name,
-      content: `# Parsed ${file.name}\n\nLocally extracted document content.`,
-    }));
     vi.spyOn(doclingApi, 'convertDocument').mockImplementation(async (file) => ({
       filename: file.name,
       content: `# Parsed ${file.name}\n\nLocally extracted document content.`,
@@ -522,11 +517,11 @@ describe('Document Library', () => {
 
     await user.click(screen.getByRole('button', { name: 'Columns' }));
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Owner' }));
-    expect(screen.queryByRole('columnheader', { name: 'Owner' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /^Owner\b/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Columns' }));
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Owner' }));
-    expect(screen.getByRole('columnheader', { name: 'Owner' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /^Owner\b/ })).toBeInTheDocument();
   });
 
   it('uploads multiple files through the existing API flow into the selected folder', async () => {
@@ -567,11 +562,6 @@ describe('Document Library', () => {
     vi.spyOn(apiClient, 'uploadDocument').mockResolvedValue({
       success: true,
       data: { versionId: 'uploaded-image-version' },
-    });
-    vi.mocked(doclingApi.uploadDocument).mockResolvedValue({
-      id: 81,
-      filename: 'Si-Ware Logo.jpg',
-      content: '<!-- image -->',
     });
     renderDocumentLibrary();
     const image = new File(['image-bytes'], 'Si-Ware Logo.jpg', { type: 'image/jpeg' });
@@ -723,7 +713,6 @@ describe('Document Library', () => {
       expect.objectContaining({ name: persistedOfficeDocument.fileName }),
       expect.any(AbortSignal),
     );
-    expect(doclingApi.uploadDocument).not.toHaveBeenCalled();
   });
 
   it('routes a persisted macro-enabled Word document through PDF conversion', async () => {

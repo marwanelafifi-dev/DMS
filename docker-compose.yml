@@ -13,6 +13,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      DMS_API_DB_PASSWORD: ${DMS_API_DB_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/db/init:/docker-entrypoint-initdb.d:ro
@@ -55,6 +56,7 @@ services:
 
   api:
     build: ./api
+    networks: [default, ocr]
     restart: unless-stopped
     depends_on:
       postgres:
@@ -65,17 +67,20 @@ services:
         condition: service_healthy
     environment:
       ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${DMS_API_DB_NAME:-${POSTGRES_DB}};Username=dms_runtime;Password=${DMS_API_DB_PASSWORD:-}"
       Redis__Connection: "redis:6379"
       Minio__Endpoint: "minio:9000"
-      Minio__AccessKey: ${MINIO_ROOT_USER}
-      Minio__SecretKey: ${MINIO_ROOT_PASSWORD}
+      Minio__AccessKey: ${DMS_STORAGE_ACCESS_KEY:-${MINIO_ROOT_USER}}
+      Minio__SecretKey: ${DMS_STORAGE_SECRET_KEY:-${MINIO_ROOT_PASSWORD}}
       OcrRag__BaseUrl: "http://ocr-rag:8000"
       AiChat__Endpoint: ${AI_CHAT_ENDPOINT:-https://api.openai.com/v1/chat/completions}
       AiChat__Model: ${AI_CHAT_MODEL:-gpt-4.1-mini}
       AiChat__ApiKey: ${AI_CHAT_API_KEY:-}
       AiChat__Provider: ${AI_CHAT_PROVIDER:-openai-compatible}
-      Jwt__Secret: ${JWT_SECRET}
+      Jwt__Secret: ${JWT_SECRET:-}
+      Recovery__AllowBackupDownloads: ${DMS_ALLOW_BACKUP_DOWNLOADS:-false}
+      Recovery__AllowBackupDestinationChanges: ${DMS_ALLOW_BACKUP_DESTINATION_CHANGES:-false}
+      Recovery__AllowBulkClear: ${DMS_ALLOW_BULK_CLEAR:-false}
       Google__ClientId: ${GOOGLE_CLIENT_ID}
       Google__ClientSecret: ${GOOGLE_CLIENT_SECRET}
       Google__CalendarRedirectUri: ${GOOGLE_CALENDAR_REDIRECT_URI:-http://localhost:5174/api/googlecalendar/callback}
@@ -106,11 +111,8 @@ services:
     #      volumes entry needed if you're only using option 2 below.
     #   2. "Network Share (SMB)" — the app connects directly over the network
     #      (via SMBLibrary) using a username/password/domain entered in the
-    #      GUI itself, with no host-level mount at all. Simpler to set up,
-    #      but the credentials are then stored in the database (same
-    #      plain-JSON-in-dms_app_settings pattern already used for the SMTP
-    #      password), not on a locked-down host-only file — a real tradeoff,
-    #      not a hidden one.
+    #      GUI itself. The database stores the credential under ASP.NET Data Protection.
+    #      Preserve the key ring separately. Destination changes require host opt-in.
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
       interval: 10s
@@ -123,13 +125,21 @@ services:
       - "traefik.enable=true"
       - "traefik.http.routers.dms-api.rule=PathPrefix(`/api`)"
       - "traefik.http.routers.dms-api.priority=10"
+      - "traefik.docker.network=${COMPOSE_PROJECT_NAME:-dms}_default"
       - "traefik.http.services.dms-api.loadbalancer.server.port=8080"
 
   ocr-rag:
     build: ./ocr-rag
+    networks: [ocr]
+    mem_limit: ${OCR_MEMORY_LIMIT:-6g}
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=1g,mode=1777
     restart: unless-stopped
     environment:
-      DMS_DB_PATH: /data/dms.db
+      # The old browser-writable index stays on disk for incident investigation.
+      # The API rebuilds this derived index from the current stored file versions.
+      DMS_DB_PATH: /data/dms-private.db
       DMS_PREVIEW_CACHE_DIR: /data/preview-cache
       DMS_PREVIEW_CACHE_MAX_BYTES: ${DMS_PREVIEW_CACHE_MAX_BYTES:-5368709120}
       # Changing this value invalidates PDFs rendered before the production
@@ -143,9 +153,7 @@ services:
     command:
       - /bin/sh
       - -c
-      - fc-cache -f && exec uvicorn main:app --host 0.0.0.0 --port 8000
-    ports:
-      - "127.0.0.1:${OCR_PORT:-8000}:8000"
+      - fc-cache -f && exec uvicorn main:app --host 0.0.0.0 --port 8000 --limit-concurrency 32
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
@@ -205,7 +213,7 @@ services:
       - "--api.insecure=true"
       - "--ping=true"
     ports:
-      - "${GATEWAY_PORT:-8888}:80"
+      - "${DMS_GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8888}:80"
       - "127.0.0.1:${GATEWAY_DASHBOARD_PORT:-8090}:8080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -232,6 +240,10 @@ services:
     depends_on:
       traefik:
         condition: service_healthy
+
+networks:
+  ocr:
+    internal: true
 
 volumes:
   pgdata:

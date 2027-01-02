@@ -92,6 +92,27 @@ public class AuditService(DmsContext context, ILogger<AuditService> logger)
         return changes;
     }
 
+    // Older entries can contain an entire saved settings request. Keep the original
+    // evidence in PostgreSQL and remove credential-bearing payloads on read.
+    internal static JsonDocument? ReadableMetadata(string action, JsonDocument? metadata)
+    {
+        if (action != AuditActions.APP_SETTING_UPDATED || metadata?.RootElement.ValueKind != JsonValueKind.Object)
+            return metadata;
+        foreach (var field in metadata.RootElement.EnumerateObject())
+        {
+            if (field.Value.ValueKind != JsonValueKind.String) continue;
+            var name = field.Value.GetString();
+            if (field.Name.Equals("Key", StringComparison.OrdinalIgnoreCase))
+                return name is AppSettingKeys.SyncCalendarOnLogin or "active_iso_9001_programme_year"
+                    ? metadata : JsonSerializer.SerializeToDocument(new { Key = name });
+            if (field.Name.Equals("Group", StringComparison.OrdinalIgnoreCase)
+                && name == ScheduledBackupKeys.Config
+                && metadata.RootElement.EnumerateObject().Any(property => property.Name.Equals("req", StringComparison.OrdinalIgnoreCase)))
+                return JsonSerializer.SerializeToDocument(new { Group = name });
+        }
+        return metadata;
+    }
+
     internal DmsAuditTrail StageEntry(Guid userId, string action, object? metadata = null)
     {
         var entry = new DmsAuditTrail
@@ -159,7 +180,7 @@ public class AuditService(DmsContext context, ILogger<AuditService> logger)
                     a.LogId,
                     a.UserId,
                     a.Action,
-                    a.Metadata,
+                    Metadata = ReadableMetadata(a.Action, a.Metadata),
                     a.CreatedAt
                 })
                 .ToListAsync();

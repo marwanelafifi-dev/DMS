@@ -1,8 +1,21 @@
 import JSZip from 'jszip';
+import { utils, write } from 'xlsx';
 import { describe, expect, it } from 'vitest';
-import { extractOfficeDocumentText } from './officeParser';
+import { extractOfficeDocumentText, parseExcelDocument } from './officeParser';
 
 describe('extractOfficeDocumentText', () => {
+  it('reads cells from an Excel workbook for both indexing and spreadsheet preview', async () => {
+    const workbook = utils.book_new();
+    const sheet = utils.aoa_to_sheet([['Instrument', 'Count'], ['Gauge', 3]]);
+    utils.book_append_sheet(workbook, sheet, 'Inventory');
+    const file = new File([write(workbook, { type: 'array', bookType: 'xlsx' })], 'inventory.xlsx');
+    expect(await extractOfficeDocumentText(file, file.name)).toContain('Gauge,3');
+    expect(await parseExcelDocument(file, file.name)).toMatchObject({
+      kind: 'spreadsheet',
+      sheets: [{ name: 'Inventory', rows: [['Instrument', 'Count'], ['Gauge', '3']] }],
+    });
+  });
+
   it('reads complete DOCX body, header, and footer text locally', async () => {
     const zip = new JSZip();
     zip.file('word/document.xml', '<?xml version="1.0"?><w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:t>Procedure body</w:t></w:r></w:p></w:body></w:document>');

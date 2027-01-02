@@ -129,7 +129,7 @@ public class AuditRecordsController(DmsContext context, AccessOverrideService ac
 
     private static readonly string[] JourneyAuditTypes = ["preparation", "internal", "management_review", "external"];
 
-    private static bool CanViewAuditPlan(DmsPageAccessRole? role, string standard) => standard switch
+    internal static bool CanViewAuditPlan(DmsPageAccessRole? role, string standard) => standard switch
     {
         "ISO 9001:2015" => role?.CanViewIso9001AuditPlan == true,
         "ISO 27001:2022" => role?.CanViewIso27001Workspace == true,

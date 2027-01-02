@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.DataProtection;
 using DMS.Api.Data;
 using DMS.Api.Models;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +11,8 @@ public class UserGoogleCalendarService(
     DmsContext context,
     IGoogleOAuthCalendarClient googleClient,
     AuditService auditService,
+    IDataProtectionProvider protection,
+    JwtTokenService sessions,
     ILogger<UserGoogleCalendarService> logger)
 {
     public async Task<object> GetStatusAsync(Guid userId)
@@ -25,21 +30,43 @@ public class UserGoogleCalendarService(
         };
     }
 
-    public GoogleCalendarResult GetAuthorizationUrl(Guid userId)
-    {
-        if (!googleClient.IsConfigured)
-            return GoogleCalendarResult.NotConfigured();
+    internal static readonly TimeSpan LinkLifetime = TimeSpan.FromMinutes(10);
+    private const string LinkPrefix = "calendar_oauth_state_";
+    private readonly ITimeLimitedDataProtector sessionProtector =
+        protection.CreateProtector("DMS.GoogleCalendar.LinkSession.v1").ToTimeLimitedDataProtector();
 
-        // See the security note in IGoogleOAuthCalendarClient.cs — state should
-        // become a signed/opaque nonce before this goes to production.
-        var url = googleClient.BuildAuthorizationUrl(userId.ToString());
-        return GoogleCalendarResult.Ok(new { authUrl = url });
+    private static string StateKey(string state, string cookie) =>
+        LinkPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(state + "." + cookie)));
+
+    public async Task<(GoogleCalendarResult Result, string? Cookie)> BeginLinkAsync(Guid userId, string bearer)
+    {
+        if (!googleClient.IsConfigured) return (GoogleCalendarResult.NotConfigured(), null);
+        var state = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var cookie = sessionProtector.Protect(bearer, LinkLifetime);
+        var now = DateTime.UtcNow;
+        var expired = now.Subtract(LinkLifetime);
+        await context.AppSettings.Where(s => s.Key.StartsWith(LinkPrefix) && s.UpdatedAt <= expired).ExecuteDeleteAsync();
+        context.AppSettings.Add(new DmsAppSetting { Key = StateKey(state, cookie), Value = "", UpdatedAt = now, UpdatedById = userId });
+        await context.SaveChangesAsync();
+        return (GoogleCalendarResult.Ok(new { authUrl = googleClient.BuildAuthorizationUrl(state) }), cookie);
     }
 
-    public async Task<GoogleCalendarResult> HandleCallbackAsync(string state, string code)
+    public async Task<GoogleCalendarResult> HandleCallbackAsync(string state, string? cookie, string code)
     {
-        if (!Guid.TryParse(state, out var userId))
+        if (state.Length != 64 || !state.All(Uri.IsHexDigit) || string.IsNullOrEmpty(cookie))
             return GoogleCalendarResult.Invalid("Invalid OAuth state");
+        string bearer;
+        try { bearer = sessionProtector.Unprotect(cookie); }
+        catch (CryptographicException) { return GoogleCalendarResult.Invalid("Expired or invalid calendar session"); }
+        if (await sessions.ValidateTokenAndGetUserIdAsync(bearer) is not Guid userId)
+            return GoogleCalendarResult.Invalid("Expired or invalid calendar session");
+
+        var key = StateKey(state, cookie);
+        var cutoff = DateTime.UtcNow.Subtract(LinkLifetime);
+        var consumed = await context.AppSettings.Where(s => s.Key == key && s.UpdatedById == userId && s.UpdatedAt > cutoff)
+            .ExecuteDeleteAsync();
+        if (consumed != 1 || !await context.Users.AnyAsync(u => u.UserId == userId && u.IsActive))
+            return GoogleCalendarResult.Invalid("Expired or invalid calendar session");
 
         try
         {
@@ -57,8 +84,9 @@ public class UserGoogleCalendarService(
                 context.UserCalendarConnections.Add(connection);
             }
 
-            connection.AccessToken = tokens.AccessToken;
-            connection.RefreshToken = tokens.RefreshToken;
+            var protector = IntegrationSecrets.CalendarProtector(protection, userId);
+            connection.AccessToken = IntegrationSecrets.Protect(protector.CreateProtector("access"), tokens.AccessToken)!;
+            connection.RefreshToken = IntegrationSecrets.Protect(protector.CreateProtector("refresh"), tokens.RefreshToken)!;
             connection.TokenExpiresAt = tokens.ExpiresAtUtc;
             connection.IsActive = true;
             connection.LastSyncError = null;
@@ -246,18 +274,19 @@ public class UserGoogleCalendarService(
 
     private async Task<string> EnsureFreshAccessTokenAsync(DmsUserCalendarConnection connection)
     {
+        var protector = IntegrationSecrets.CalendarProtector(protection, connection.UserId);
         if (connection.TokenExpiresAt > DateTime.UtcNow.AddMinutes(2))
-            return connection.AccessToken;
+            return IntegrationSecrets.Read(protector.CreateProtector("access"), connection.AccessToken)!;
 
-        var refreshed = await googleClient.RefreshAccessTokenAsync(connection.RefreshToken);
-        connection.AccessToken = refreshed.AccessToken;
+        var refreshed = await googleClient.RefreshAccessTokenAsync(IntegrationSecrets.Read(protector.CreateProtector("refresh"), connection.RefreshToken)!);
+        connection.AccessToken = IntegrationSecrets.Protect(protector.CreateProtector("access"), refreshed.AccessToken)!;
         connection.TokenExpiresAt = refreshed.ExpiresAtUtc;
         // Google does not always return a new refresh token on refresh — keep the
         // existing one unless a new one was actually issued.
         if (!string.IsNullOrEmpty(refreshed.RefreshToken))
-            connection.RefreshToken = refreshed.RefreshToken;
+            connection.RefreshToken = IntegrationSecrets.Protect(protector.CreateProtector("refresh"), refreshed.RefreshToken)!;
 
-        return connection.AccessToken;
+        return refreshed.AccessToken;
     }
 }
 

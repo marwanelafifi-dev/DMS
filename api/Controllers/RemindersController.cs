@@ -37,7 +37,9 @@ public class RemindersController(ReminderService reminderService, DmsContext con
     {
         try
         {
-            var pending = await reminderService.GetPendingRemindersAsync(limit);
+            var userId = GetCurrentUserId();
+            var role = await GetPageAccessRoleAsync(context, userId);
+            var pending = await reminderService.GetPendingRemindersAsync(userId, role?.CanViewAllTasks == true || role?.CanManageAllTasks == true, Math.Clamp(limit, 1, 200));
 
             logger.LogInformation("Retrieved {Count} pending reminders", pending.Count);
 
@@ -56,7 +58,9 @@ public class RemindersController(ReminderService reminderService, DmsContext con
     {
         try
         {
-            var result = await reminderService.MarkReminderSentAsync(id, GetCurrentUserId());
+            var userId = GetCurrentUserId();
+            var role = await GetPageAccessRoleAsync(context, userId);
+            var result = await reminderService.MarkReminderSentAsync(id, userId, role?.CanManageAllTasks == true);
 
             if (!result.Success)
             {
@@ -79,15 +83,15 @@ public class RemindersController(ReminderService reminderService, DmsContext con
 
     // POST /api/reminders/send-due — run a Hangfire scan for all due reminders
     [HttpPost("send-due")]
-    public ActionResult<object> SendDueReminders([FromServices] IBackgroundJobClient jobClient)
+    public async Task<ActionResult<object>> SendDueReminders([FromServices] IBackgroundJobClient jobClient)
     {
         try
         {
-            jobClient.Enqueue<ReminderService>(service => service.SendPendingRemindersAsync());
+            if ((await GetPageAccessRoleAsync(context, GetCurrentUserId()))?.CanManageAllTasks != true) return StatusCode(StatusCodes.Status403Forbidden);
+            var queued = BackgroundJobService.EnqueueManualScan("send-reminders", () =>
+                jobClient.Enqueue<ReminderService>(service => service.SendPendingRemindersAsync()));
 
-            logger.LogInformation("Queued reminder send job for all due reminders");
-
-            return Ok(new { success = true, message = "Reminder send job queued for immediate execution" });
+            return Ok(new { success = true, message = queued ? "Reminder send job queued for immediate execution" : "Reminder send job already pending" });
         }
         catch (Exception ex)
         {
@@ -134,7 +138,7 @@ public class RemindersController(ReminderService reminderService, DmsContext con
             if (pageAccessRole?.CanDeleteReminders != true)
                 return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "Your role does not have permission to delete reminders" });
 
-            var result = await reminderService.DeleteReminderAsync(id, userId);
+            var result = await reminderService.DeleteReminderAsync(id, userId, pageAccessRole.CanManageAllTasks);
 
             if (!result.Success)
             {
@@ -160,6 +164,11 @@ public class RemindersController(ReminderService reminderService, DmsContext con
     {
         try
         {
+            var userId = GetCurrentUserId();
+            var role = await GetPageAccessRoleAsync(context, userId);
+            var task = await context.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.TaskId == req.TaskId);
+            if (task == null || !await HttpContext.RequestServices.GetRequiredService<TaskService>().CanManageTaskAsync(task, userId, role?.CanManageAllTasks == true))
+                return StatusCode(StatusCodes.Status403Forbidden);
             var result = await reminderService.CreateReminderAsync(
                 req.TaskId,
                 req.RecipientId,

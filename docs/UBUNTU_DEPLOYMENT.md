@@ -192,8 +192,9 @@ than one year.
 
 - Host observed during the 2026-10-26 recovery: `192.168.2.190` (`dms-virtual-machine`). Confirm the current address before connecting.
 - Application entry point during LAN validation: `http://<current-host-ip>:8888`
-- Internal services (PostgreSQL, Redis, MinIO, OCR, API, direct web, and the Traefik dashboard) bind to host loopback only.
-- The browser reaches OCR through the same-origin `/ocr/` proxy. It must never call `127.0.0.1:8000` on an employee workstation.
+- PostgreSQL, Redis, MinIO, API, direct web, and the Traefik dashboard bind to host loopback only.
+- The browser reaches OCR through authenticated `/api/ocr/` routes. The API and worker share a private Docker network. Check worker health on Ubuntu with `docker compose exec -T ocr-rag curl -fsS http://localhost:8000/health`.
+- On the first deployment of the protected OCR service, the API rebuilds its search index from current stored files. Search coverage grows as indexing completes. The previous `/data/dms.db` remains in the OCR volume for investigation.
 - The gateway is pinned to Traefik `3.6.12`. Older 3.1 releases negotiate an unsupported Docker API with Docker Engine 29, and 3.6.13 regressed the same provider behavior.
 
 ## Transfer artifacts

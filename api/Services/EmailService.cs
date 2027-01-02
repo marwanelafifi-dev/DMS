@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using System.Net;
 using System.Net.Mail;
 using System.Net.Mime;
@@ -17,6 +18,7 @@ public record EmailNotificationConfig(string Method, string? Email, string? AppP
     public const string GmailAppPassword = "gmail_app_password";
     public const string GoogleWorkspaceSmtpRelay = "google_workspace_smtp_relay";
 
+    internal string CredentialScope => JsonSerializer.Serialize(new[] { Method, Email?.ToUpperInvariant() });
     public string Host => Method == GoogleWorkspaceSmtpRelay ? "smtp-relay.gmail.com" : "smtp.gmail.com";
     public int Port => 587;
     public bool IsConfigured => !string.IsNullOrWhiteSpace(Email) && !string.IsNullOrWhiteSpace(AppPassword);
@@ -32,8 +34,32 @@ public record EmailDeliveryAudit(Guid ActorUserId, string Source, Guid? Recipien
 // yet. A missing/incomplete config never blocks whatever feature is trying
 // to notify someone — every send is a no-op logged warning, never a thrown
 // exception.
-public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration configuration, ILogger<EmailService> logger)
+public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration configuration, ILogger<EmailService> logger, IDataProtectionProvider protection)
 {
+    internal const string SecretPurpose = "DMS.SMTP.Password.v1";
+    internal static IDataProtector Protector(IDataProtectionProvider provider, EmailNotificationConfig config) =>
+        provider.CreateProtector(SecretPurpose, config.CredentialScope);
+
+    public async Task<EmailNotificationConfig> ResolveSubmittedConfigAsync(EmailNotificationConfig submitted)
+    {
+        if (!string.IsNullOrEmpty(submitted.AppPassword)) return submitted;
+        var saved = await LoadConfigAsync();
+        return ResolvePassword(submitted, saved);
+    }
+
+    internal static EmailNotificationConfig ResolvePassword(EmailNotificationConfig submitted, EmailNotificationConfig saved)
+    {
+        if (!string.IsNullOrEmpty(submitted.AppPassword)) return submitted;
+        if (submitted.CredentialScope == saved.CredentialScope)
+            return submitted with { AppPassword = saved.AppPassword };
+        if (!string.IsNullOrEmpty(saved.AppPassword) && !string.IsNullOrWhiteSpace(submitted.Email))
+            throw new ArgumentException("Enter a new App Password when changing the sending method or email account.");
+        return submitted;
+    }
+
+    public string SerializeConfig(EmailNotificationConfig config) =>
+        JsonSerializer.Serialize(config with { AppPassword = IntegrationSecrets.Protect(Protector(protection, config), config.AppPassword) });
+
     public const string SettingKey = "email_notification_config";
     public const string NotificationsEnabledSettingKey = "notifications_enabled";
     private const string LogoContentId = "siwarelogo";
@@ -51,7 +77,7 @@ public class EmailService(IServiceScopeFactory scopeFactory, IConfiguration conf
             {
                 var saved = JsonSerializer.Deserialize<EmailNotificationConfig>(setting.Value, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 if (saved != null)
-                    return saved;
+                    return saved with { AppPassword = IntegrationSecrets.Read(Protector(protection, saved), saved.AppPassword) };
             }
             catch (JsonException ex)
             {

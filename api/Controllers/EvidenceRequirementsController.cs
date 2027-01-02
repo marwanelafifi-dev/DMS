@@ -98,13 +98,14 @@ public class EvidenceRequirementsController(DmsContext context, AccessOverrideSe
     public async Task<ActionResult<object>> Create([FromBody] EvidenceRequirementRequest request)
     {
         var userId = GetCurrentUserId();
-        if ((await GetPageAccessRoleAsync(context, userId))?.CanCreatePcars != true) return Forbid();
+        if ((await GetPageAccessRoleAsync(context, userId))?.CanCreatePcars != true) return StatusCode(StatusCodes.Status403Forbidden);
         if (!await context.AuditCycles.AnyAsync(cycle => cycle.AuditCycleId == request.AuditCycleId && cycle.Standard == request.Standard)) return BadRequest(new { success = false, error = "Select a valid audit cycle" });
         var document = await context.Documents.AsNoTracking().FirstOrDefaultAsync(item => item.DocumentId == request.RelatedDocumentId);
         if (document == null || !await accessOverrideService.HasDocumentReadAccessAsync(userId, document.DocumentId, document.FolderId)) return BadRequest(new { success = false, error = "Select a controlled document you can access" });
         var folders = await context.Folders.AsNoTracking().Select(folder => new { folder.FolderId, folder.ParentFolderId, folder.Name }).ToListAsync();
         var paths = folders.ToDictionary(folder => folder.FolderId, folder => (folder.ParentFolderId, folder.Name));
-        if (ResolveStandard(document.FolderId, paths) != request.Standard) return BadRequest(new { success = false, error = "The controlled document is not in the selected ISO standard's procedure area" });
+        var scope = await visibilityService.GetScopeAsync(userId);
+        if (ResolveStandard(document.FolderId, paths, scope) != request.Standard) return BadRequest(new { success = false, error = "The controlled document is not in the selected ISO standard's procedure area" });
         if (await context.EvidenceRequirements.AnyAsync(requirement => requirement.AuditCycleId == request.AuditCycleId && requirement.RelatedDocumentId == request.RelatedDocumentId)) return Ok(new { success = true, message = "Requirement already exists" });
         var item = new DmsEvidenceRequirement { EvidenceRequirementId = Guid.NewGuid(), AuditCycleId = request.AuditCycleId, Standard = request.Standard, RelatedDocumentId = request.RelatedDocumentId, CreatedBy = userId, CreatedAt = DateTime.UtcNow };
         context.EvidenceRequirements.Add(item); await context.SaveChangesAsync();
@@ -115,7 +116,7 @@ public class EvidenceRequirementsController(DmsContext context, AccessOverrideSe
     public async Task<ActionResult<object>> CreateForFolders([FromBody] EvidenceRequirementFolderRequest request)
     {
         var userId = GetCurrentUserId();
-        if ((await GetPageAccessRoleAsync(context, userId))?.CanCreatePcars != true) return Forbid();
+        if ((await GetPageAccessRoleAsync(context, userId))?.CanCreatePcars != true) return StatusCode(StatusCodes.Status403Forbidden);
         if (request.FolderIds == null || request.FolderIds.Length == 0) return BadRequest(new { success = false, error = "Select at least one process folder" });
         if (request.FolderIds.Length > 100) return BadRequest(new { success = false, error = "Select no more than 100 process folders at a time" });
         if (!await context.AuditCycles.AnyAsync(cycle => cycle.AuditCycleId == request.AuditCycleId && cycle.Standard == request.Standard)) return BadRequest(new { success = false, error = "Select a valid audit cycle" });
@@ -123,11 +124,12 @@ public class EvidenceRequirementsController(DmsContext context, AccessOverrideSe
         var folderIds = request.FolderIds.Distinct().ToArray();
         var folders = await context.Folders.AsNoTracking().Select(folder => new { folder.FolderId, folder.ParentFolderId, folder.Name }).ToListAsync();
         var paths = folders.ToDictionary(folder => folder.FolderId, folder => (folder.ParentFolderId, folder.Name));
+        var scope = await visibilityService.GetScopeAsync(userId);
         foreach (var folderId in folderIds)
         {
             if (!paths.ContainsKey(folderId) || !await accessOverrideService.HasFolderReadAccessAsync(userId, folderId))
                 return BadRequest(new { success = false, error = "One or more selected process folders are unavailable" });
-            if (ResolveStandard(folderId, paths) != request.Standard)
+            if (ResolveStandard(folderId, paths, scope) != request.Standard)
                 return BadRequest(new { success = false, error = "Each selected folder must be inside the selected ISO standard's Procedures area, not an Evidences or OLD DMS folder" });
         }
 
@@ -165,15 +167,28 @@ public class EvidenceRequirementsController(DmsContext context, AccessOverrideSe
     public async Task<ActionResult<object>> Delete(Guid id)
     {
         var userId = GetCurrentUserId();
-        if ((await GetPageAccessRoleAsync(context, userId))?.CanCreatePcars != true) return Forbid();
+        if ((await GetPageAccessRoleAsync(context, userId))?.CanCreatePcars != true) return StatusCode(StatusCodes.Status403Forbidden);
         var item = await context.EvidenceRequirements.FindAsync(id); if (item == null) return NotFound();
+        if (!await context.AuditCycles.AnyAsync(c => c.AuditCycleId == item.AuditCycleId && c.Standard == item.Standard)) return StatusCode(StatusCodes.Status403Forbidden);
+        var target = await context.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.DocumentId == item.RelatedDocumentId);
+        if (target == null || !await accessOverrideService.HasDocumentReadAccessAsync(userId, target.DocumentId, target.FolderId)) return StatusCode(StatusCodes.Status403Forbidden);
+        var folders = await context.Folders.AsNoTracking().Select(f => new { f.FolderId, f.ParentFolderId, f.Name }).ToListAsync();
+        if (ResolveStandard(target.FolderId, folders.ToDictionary(f => f.FolderId, f => (f.ParentFolderId, f.Name)), await visibilityService.GetScopeAsync(userId)) != item.Standard) return StatusCode(StatusCodes.Status403Forbidden);
         context.EvidenceRequirements.Remove(item); await context.SaveChangesAsync(); return Ok(new { success = true });
     }
 
-    private static string? ResolveStandard(Guid folderId, IReadOnlyDictionary<Guid, (Guid? ParentFolderId, string Name)> folders)
+    internal static string? ResolveStandard(Guid folderId, IReadOnlyDictionary<Guid, (Guid? ParentFolderId, string Name)> folders, IsoReadinessVisibilityService.Scope scope)
     {
-        var path = new List<string>(); var current = folderId; var guard = 0;
-        while (folders.TryGetValue(current, out var folder) && guard++ < 64) { path.Insert(0, folder.Name); if (!folder.ParentFolderId.HasValue) break; current = folder.ParentFolderId.Value; }
+        var folderIds = new List<Guid>();
+        var current = folderId;
+        while (folders.TryGetValue(current, out var folder) && folderIds.Count < 64)
+        {
+            folderIds.Insert(0, current);
+            if (!folder.ParentFolderId.HasValue) break;
+            current = folder.ParentFolderId.Value;
+        }
+        if (folderIds.Count < 4 || (!scope.CanViewAll && !scope.DepartmentFolderIds.Contains(folderIds[3]))) return null;
+        var path = folderIds.Select(id => folders[id].Name).ToList();
         var isProcedureDocument = path.Count >= 4 && path[0].Equals("Corporate", StringComparison.OrdinalIgnoreCase) && path[1].Equals("QMS", StringComparison.OrdinalIgnoreCase) && path[2].Equals("Procedures", StringComparison.OrdinalIgnoreCase) && !path.Any(segment => segment.Equals("Evidences", StringComparison.OrdinalIgnoreCase)) && !path.Any(segment => segment.Equals("OLD DMS", StringComparison.OrdinalIgnoreCase));
         if (!isProcedureDocument) return null;
         return path.Skip(3).Any(segment => segment.Equals("ISO 27001", StringComparison.OrdinalIgnoreCase)) ? "ISO 27001:2022" : "ISO 9001:2015";

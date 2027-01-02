@@ -60,22 +60,39 @@ public class ApprovalService(DmsContext context, ILogger<ApprovalService> logger
         }
     }
 
-    public async Task<(List<object> Items, int TotalCount)> GetPendingApprovalsAsync(Guid? folderId = null, int page = 1, int pageSize = 100)
+    public async Task<(List<object> Items, int TotalCount)> GetPendingApprovalsAsync(Guid userId, DmsPageAccessRole role,
+        AccessOverrideService access, Guid? folderId = null, int page = 1, int pageSize = 100)
     {
         try
         {
-            var query = context.Documents
-                .Where(d => d.Status == "pending_approval");
+            if (!role.CanViewApprovals) return ([], 0);
+            var workflow = context.ApprovalDocuments.Where(ad => ad.Status == "pending" &&
+                ad.VersionId == ad.Document!.CurrentVersionId &&
+                ((role.CanViewQaStage && ad.CurrentStage == "qa_review") ||
+                 (role.CanViewFinalReleaseStage && ad.CurrentStage == "final_release") ||
+                 (role.CanViewManagerStage && ad.CurrentStage == "manager_review" &&
+                     (context.Folders.Any(f => f.FolderId == ad.Document.FolderId && f.OwnerId == userId) ||
+                      context.FolderManagers.Any(m => m.FolderId == ad.Document.FolderId && m.UserId == userId))) ||
+                 (role.CanViewVpApprovalStage && ad.CurrentStage == "vp_approval" &&
+                     (role.BypassFolderPermissions || context.FolderVps.Any(v => v.FolderId == ad.Document.FolderId && v.UserId == userId)))));
+            var query = context.Documents.Where(d => d.Status == "pending_approval" &&
+                workflow.Any(ad => ad.DocumentId == d.DocumentId));
 
             if (folderId.HasValue)
             {
                 query = query.Where(d => d.FolderId == folderId);
             }
 
-            var totalCount = await query.CountAsync();
+            var candidates = await query.Select(d => new { d.DocumentId, d.FolderId }).ToListAsync();
+            var visibleIds = new HashSet<Guid>();
+            foreach (var candidate in candidates)
+                if (await access.HasDocumentReadAccessAsync(userId, candidate.DocumentId, candidate.FolderId))
+                    visibleIds.Add(candidate.DocumentId);
+            query = query.Where(d => visibleIds.Contains(d.DocumentId));
+            var totalCount = visibleIds.Count;
 
             var pending = await query
-                .OrderByDescending(d => d.UpdatedAt)
+                .OrderByDescending(d => d.UpdatedAt).ThenBy(d => d.DocumentId)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(d => new

@@ -24,6 +24,7 @@ public class DatabaseExportService(IConfiguration configuration, ILogger<Databas
             };
             psi.ArgumentList.Add("--data-only");
             psi.ArgumentList.Add("--inserts");
+            psi.ArgumentList.Add("--exclude-table-data=public.dms_login_limits");
             psi.ArgumentList.Add("--no-owner");
             psi.ArgumentList.Add("--no-privileges");
             psi.ArgumentList.Add("--schema=public");

@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,7 +29,7 @@ describe('document Category visibility', () => {
 
   it('shows Category prominently in the document details header without replacing Type', async () => {
     render(
-      <DocumentPreview
+      <MemoryRouter><DocumentPreview
         document={migratedDocument}
         onClose={vi.fn()}
         onDownload={vi.fn()}
@@ -43,7 +44,7 @@ describe('document Category visibility', () => {
           fileManagePermissions: true, viewHistory: true, viewRelatedTasks: true,
           viewMetadataHistory: true,
         }}
-      />,
+      /></MemoryRouter>,
     );
 
     expect(screen.getByText('Category')).toBeInTheDocument();
@@ -63,7 +64,7 @@ describe('document Category visibility', () => {
       </>,
     );
 
-    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /^Category\b/ })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'Review' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Columns' }));
@@ -77,6 +78,6 @@ describe('document Category visibility', () => {
         <DocumentList documents={[migratedDocument]} visibleColumns={nextVisible as Set<any>} onDocumentClick={vi.fn()} />
       </>,
     );
-    await waitFor(() => expect(screen.queryByRole('columnheader', { name: 'Category' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('columnheader', { name: /^Category\b/ })).not.toBeInTheDocument());
   });
 });

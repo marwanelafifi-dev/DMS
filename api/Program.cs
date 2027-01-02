@@ -4,13 +4,13 @@ using DMS.Api.Middleware;
 using DMS.Api.Services;
 using QuestPDF.Infrastructure;
 using Hangfire;
-using Hangfire.Dashboard;
 using Hangfire.PostgreSql;
 using Minio;
 using Microsoft.EntityFrameworkCore;
 
 var taskNoticeCommand = args.FirstOrDefault() == "notify-task-assignees";
-var builder = WebApplication.CreateBuilder(taskNoticeCommand ? [] : args);
+var bootstrapAdmin = args is ["bootstrap-admin"];
+var builder = WebApplication.CreateBuilder(taskNoticeCommand || bootstrapAdmin ? [] : args);
 QuestPDF.Settings.License = LicenseType.Community;
 
 // Database
@@ -21,8 +21,11 @@ builder.Services.AddDbContext<DmsContext>(options =>
 
 // MinIO — Object Storage
 var minioEndpoint = builder.Configuration["Minio:Endpoint"] ?? "minio:9000";
-var minioAccessKey = builder.Configuration["Minio:AccessKey"] ?? "dms_minio";
-var minioSecretKey = builder.Configuration["Minio:SecretKey"] ?? "change_me_dev_only";
+var minioAccessKey = builder.Configuration["Minio:AccessKey"];
+var minioSecretKey = builder.Configuration["Minio:SecretKey"];
+if (string.IsNullOrWhiteSpace(minioAccessKey) || string.IsNullOrWhiteSpace(minioSecretKey)
+    || minioSecretKey is "change_me_dev_only" or "minioadmin")
+    throw new InvalidOperationException("Configure a unique MinIO credential for the DMS bucket.");
 var minioUseSSL = builder.Configuration.GetValue<bool>("Minio:UseSSL");
 
 builder.Services.AddSingleton<IMinioClient>(sp =>
@@ -63,7 +66,10 @@ builder.Services.AddHttpClient("OcrRag", client =>
     // Large Office files can take several minutes to parse during re-indexing.
     client.Timeout = TimeSpan.FromMinutes(5);
 });
-builder.Services.AddHttpClient("AiChat", client => client.Timeout = TimeSpan.FromSeconds(60));
+builder.Services.AddTransient<AiProviderDestination>();
+builder.Services.AddHttpClient("AiChat", client => client.Timeout = TimeSpan.FromSeconds(60))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .AddHttpMessageHandler<AiProviderDestination>();
 builder.Services.AddHttpClient("GoogleDirectory", client => client.Timeout = TimeSpan.FromMinutes(2));
 // Falls back to a clear "not configured" error at runtime (IsConfigured
 // false) if Google:ClientSecret/CalendarRedirectUri aren't set — see
@@ -92,12 +98,20 @@ builder.Services.AddCors(options =>
         .AllowAnyMethod()));
 
 // Controllers
-builder.Services.AddControllers();
+builder.Services.AddControllers(options => options.Filters.Add(new DmsForbiddenResultFilter()));
 
 // Health checks
 builder.Services.AddHealthChecks();
 
 var app = builder.Build();
+
+if (bootstrapAdmin)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var db = scope.ServiceProvider.GetRequiredService<DmsContext>();
+    Environment.ExitCode = await AdminBootstrap.RunAsync(db);
+    return;
+}
 
 if (taskNoticeCommand)
 {
@@ -112,9 +126,16 @@ if (taskNoticeCommand)
     return;
 }
 
+// Validate the signing secret before starting HTTP or background workers.
+_ = app.Services.GetRequiredService<JwtTokenService>();
+
 // Initialize MinIO bucket on startup
 using (var scope = app.Services.CreateScope())
 {
+    if (app.Environment.IsProduction())
+        await RuntimeDatabasePrivileges.CheckAsync(scope.ServiceProvider.GetRequiredService<DmsContext>());
+    await IntegrationSecrets.UpgradeStoredSecretsAsync(scope.ServiceProvider.GetRequiredService<DmsContext>(),
+        scope.ServiceProvider.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>());
     var minioService = scope.ServiceProvider.GetRequiredService<MinioService>();
     await minioService.EnsureBucketExistsAsync();
 }
@@ -129,11 +150,9 @@ app.MapGet("/health", () => Results.Ok(new
     timestamp = DateTime.UtcNow
 }));
 
-// Hangfire Dashboard (readonly for now)
-app.UseHangfireDashboard("/hangfire", new DashboardOptions
-{
-    Authorization = new[] { new NoAuthorizationFilter() }
-});
+// Development diagnostics stay off the production API listener.
+if (app.Environment.IsDevelopment())
+    app.UseHangfireDashboard("/hangfire", new DashboardOptions { IsReadOnlyFunc = _ => true });
 
 // Login session validation — runs before RBAC and forwards the authenticated
 // user id into the X-User-Id header RBACMiddleware already trusts.

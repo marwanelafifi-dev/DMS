@@ -61,7 +61,8 @@ public class AiChatSettingsService(DmsContext context, IConfiguration configurat
         var selected = defaults.FindIndex(item => item.Provider == environmentProvider);
         defaults[selected] = defaults[selected] with
         {
-            Endpoint = configuration["AiChat:Endpoint"] ?? defaults[selected].Endpoint,
+            Endpoint = environmentProvider == AnthropicProvider ? AiProviderDestination.AnthropicEndpoint
+                : configuration["AiChat:Endpoint"] ?? defaults[selected].Endpoint,
             Model = configuration["AiChat:Model"] ?? defaults[selected].Model,
             ApiKey = environmentKey, Enabled = true, IsConfigured = !string.IsNullOrWhiteSpace(environmentKey),
         };
@@ -79,6 +80,12 @@ public class AiChatSettingsService(DmsContext context, IConfiguration configurat
         {
             if (!updateMap.TryGetValue(existing.Provider, out var update))
                 throw new ArgumentException($"Missing configuration for {existing.Provider}");
+            if (!Uri.TryCreate(update.Endpoint?.Trim(), UriKind.Absolute, out var endpoint)
+                || !AiProviderDestination.IsAllowed(existing.Provider, endpoint, configuration))
+                throw new ArgumentException($"The {existing.Provider} endpoint must be approved in the server configuration.");
+            if (existing.IsConfigured && !string.Equals(endpoint.AbsoluteUri, existing.Endpoint, StringComparison.Ordinal)
+                && !update.ClearApiKey && string.IsNullOrWhiteSpace(update.ApiKey))
+                throw new ArgumentException("Supply a new API key or clear the old one when changing the provider endpoint.");
             var apiKey = update.ClearApiKey ? null : string.IsNullOrWhiteSpace(update.ApiKey) ? existing.ApiKey : update.ApiKey.Trim();
             storedProviders.Add(new StoredProvider
             {
@@ -115,7 +122,7 @@ public class AiChatSettingsService(DmsContext context, IConfiguration configurat
     private static IEnumerable<AiProviderConfig> DefaultProviders()
     {
         yield return new(OpenAiProvider, "https://api.openai.com/v1/chat/completions", "gpt-4.1-mini", null, true, false);
-        yield return new(AnthropicProvider, "https://api.anthropic.com/v1/messages", "claude-sonnet-5", null, false, false);
+        yield return new(AnthropicProvider, AiProviderDestination.AnthropicEndpoint, "claude-sonnet-5", null, false, false);
     }
 
     private static void EnsureBothProviders(List<AiProviderConfig> providers)

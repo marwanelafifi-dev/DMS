@@ -28,6 +28,7 @@ public class FolderPermissionsController(DmsContext context, AuditService auditS
             if (folder == null)
                 return NotFound(new { success = false, error = "Folder not found" });
 
+            if (!await CanManageAsync(GetCurrentUserId(), folderId)) return StatusCode(StatusCodes.Status403Forbidden);
             var permissions = await context.FolderPermissions
                 .Where(p => p.FolderId == folderId)
                 .Select(p => new
@@ -59,6 +60,8 @@ public class FolderPermissionsController(DmsContext context, AuditService auditS
     {
         try
         {
+            var actor = GetCurrentUserId();
+            if (actor != userId && (await GetPageAccessRoleAsync(context, actor))?.BypassFolderPermissions != true) return StatusCode(StatusCodes.Status403Forbidden);
             var permissions = await context.FolderPermissions
                 .Where(p => p.UserId == userId)
                 .Select(p => new

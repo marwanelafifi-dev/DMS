@@ -7,16 +7,15 @@ namespace DMS.Api.Services;
 // Connects directly to a Windows/AD network share over SMB2/3 using
 // credentials entered in the GUI (Scheduled Backups → Network Share) —
 // no host-level CIFS mount required, unlike the plain "Destination Path"
-// option in ScheduledBackupService. This is the one place in the app that
-// takes a username/password for an external system and keeps it in the
-// database (dms_app_settings, plain JSON, same pattern already used for the
-// SMTP password) rather than a locked-down host-only file — a deliberate
-// tradeoff for simpler setup, made explicit rather than hidden.
+// option in ScheduledBackupService.
 //
 // Large backups are streamed in fixed-size chunks so an archive never needs
 // to fit in a single byte array or in API process memory.
 public record NetworkShareConfig(bool Enabled, string Host, string ShareName, string? Domain, string? Username, string? Password, string? SubPath)
 {
+    internal string CredentialScope => System.Text.Json.JsonSerializer.Serialize(new[] {
+        Host?.ToUpperInvariant(), ShareName, Domain?.ToUpperInvariant() ?? "", Username?.ToUpperInvariant() ?? "", SubPath ?? ""
+    });
     public static readonly NetworkShareConfig Default = new(false, "", "", null, null, null, null);
 }
 

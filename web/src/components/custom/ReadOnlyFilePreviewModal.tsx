@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, Download, X } from 'lucide-react';
 import type { LibraryPreview } from '../../fixtures/documentLibrary';
 import { doclingApi } from '../../services/doclingApi';
 import { parseExcelDocument, parsePowerPointDocument, parseWordDocument } from '../../utils/officeParser';
 import { Button } from '../ui';
 import { ModalOverlay } from '../ui/ModalOverlay';
+
+import { pdfPreviewBlob } from '../../utils/pdfPreview';
+
+const PdfJsViewer = lazy(() => import('./PdfJsViewer').then(module => ({ default: module.PdfJsViewer })));
 
 interface ReadOnlyFilePreviewModalProps {
   fileName: string;
@@ -49,11 +53,12 @@ export function ReadOnlyFilePreviewModal({ fileName, loadBlob, onDownload, onClo
         const blob = await loadBlob();
         if (cancelled) return;
         const extension = extensionOf(fileName);
-        const sourceUrl = registerUrl(blob);
         if (extension === 'pdf' || blob.type === 'application/pdf') {
-          setPreview({ kind: 'pdf', url: sourceUrl });
+          const pdf = await pdfPreviewBlob(blob);
+          if (!cancelled) setPreview({ kind: 'pdf', url: registerUrl(pdf) });
           return;
         }
+        const sourceUrl = registerUrl(blob);
         if (IMAGE_EXTENSIONS.has(extension) || blob.type.startsWith('image/')) {
           setPreview({ kind: 'image', url: sourceUrl, alt: fileName });
           return;
@@ -71,7 +76,7 @@ export function ReadOnlyFilePreviewModal({ fileName, loadBlob, onDownload, onClo
         if (WORD_EXTENSIONS.has(extension) || PRESENTATION_EXTENSIONS.has(extension)) {
           if (await doclingApi.isAvailable()) {
             try {
-              const pdf = await doclingApi.convertToPdf(blob, fileName);
+              const pdf = await pdfPreviewBlob(await doclingApi.convertToPdf(blob, fileName));
               if (!cancelled) setPreview({ kind: 'pdf', url: registerUrl(pdf) });
               return;
             } catch {
@@ -112,7 +117,7 @@ export function ReadOnlyFilePreviewModal({ fileName, loadBlob, onDownload, onClo
           {isLoading && <div className="flex h-full items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-2 border-[#dbe2ec] border-t-[#3f8bca]" /></div>}
           {!isLoading && error && <PreviewMessage icon={<AlertCircle className="h-6 w-6 text-red-500" />} message={error} />}
           {!isLoading && !error && preview?.kind === 'image' && <div className="flex h-full items-center justify-center p-4"><img src={preview.url} alt={preview.alt} className="max-h-full max-w-full object-contain" /></div>}
-          {!isLoading && !error && preview?.kind === 'pdf' && <iframe src={preview.url} title={fileName} className="h-full w-full border-0" />}
+          {!isLoading && !error && preview?.kind === 'pdf' && <Suspense fallback={<div>Loading PDF…</div>}><PdfJsViewer url={preview.url} searchQuery="" /></Suspense>}
           {!isLoading && !error && (preview?.kind === 'text' || preview?.kind === 'markdown') && <pre className="whitespace-pre-wrap break-words p-6 text-sm text-[#3f4d65] dark:text-slate-300">{preview.content}</pre>}
           {!isLoading && !error && preview?.kind === 'word' && <div className="mx-auto max-w-3xl bg-white p-8 dark:bg-slate-900 sm:p-12">{preview.renderNotice && <p className="mb-4 rounded bg-amber-50 p-3 text-xs text-amber-800">{preview.renderNotice}</p>}<div className="space-y-4 text-[15px] leading-7 text-[#3f4d65] dark:text-slate-300">{preview.paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}</div></div>}
           {!isLoading && !error && preview?.kind === 'spreadsheet' && <div className="h-full overflow-auto">{preview.sheets.map((sheet) => <div key={sheet.name} className="mb-6"><p className="sticky left-0 px-4 pt-3 text-xs font-semibold uppercase tracking-wide text-[#718198]">{sheet.name}</p><table className="w-full border-collapse text-left text-sm"><thead className="sticky top-0 bg-[#eff6f1] text-[#3f5e49]"><tr>{sheet.columns.map((column) => <th key={column} className="border-b border-r border-[#dbe2ec] px-3 py-2">{column}</th>)}</tr></thead><tbody>{sheet.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} className="border-b border-r border-[#edf1f5] px-3 py-2 text-[#52627a]">{cell}</td>)}</tr>)}</tbody></table></div>)}</div>}

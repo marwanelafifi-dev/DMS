@@ -114,6 +114,7 @@ export function NotificationConfig() {
     try {
       const res = await apiClient.updateEmailConfig(config);
       if (!res.success) { showError(res.error || 'Failed to save configuration'); return; }
+      setConfig(current => ({ ...current, appPassword: '' }));
       showSuccess('Notification configuration saved');
     } catch (err: any) {
       showError(err.response?.data?.error || 'Failed to save configuration');
@@ -414,7 +415,7 @@ export function NotificationConfig() {
                 type={showPassword ? 'text' : 'password'}
                 value={config.appPassword ?? ''}
                 onChange={(e) => setConfig({ ...config, appPassword: e.target.value })}
-                placeholder="16-character App Password"
+                placeholder="Leave blank to keep this account’s saved password"
                 className="field-control h-10 w-full pr-10"
               />
               <button type="button" onClick={() => setShowPassword((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94a3b8]">

@@ -20,10 +20,10 @@ public class RBACMiddleware
     {
         // Read request information
         var method = context.Request.Method;
-        var path = context.Request.Path.Value;
+        var path = (context.Request.Path.Value ?? string.Empty).TrimEnd('/');
 
         // Skip endpoints that don't need authorization (e.g. health check, test)
-        if (ShouldSkipAuth(path, method))
+        if (IsPublicEndpoint(path, method))
         {
             await _next(context);
             return;
@@ -82,40 +82,14 @@ public class RBACMiddleware
         await _next(context);
     }
 
-    private bool ShouldSkipAuth(string path, string method)
+    internal static bool IsPublicEndpoint(string? path, string method)
     {
-        var skipEndpoints = new[]
-        {
-            "/health",
-            "/api/test",
-            "/api/miniotest",
-            "/api/databasetest",
-            // Only sign-in endpoints are public. Session endpoints such as
-            // /api/auth/me and /api/auth/heartbeat must pass through this
-            // middleware so BaseController receives HttpContext.Items[UserId].
-            "/api/auth/login",
-            "/api/auth/set-initial-password",
-            // Google login and its top-level callback arrive before the
-            // browser has a DMS bearer token.
-            "/api/auth/google",
-            "/api/auth/google/callback",
-            // Google redirects the user's browser here directly after OAuth
-            // consent — there is no X-User-Id header on that request. The user
-            // is instead identified via the `state` query parameter, which
-            // GoogleCalendarController validates itself (see the security note
-            // in IGoogleOAuthCalendarClient.cs about hardening it).
-            "/api/googlecalendar/callback",
-            // Public read-only branding config/logo for the Login page.
-            "/api/branding",
-        };
-
-        // Keep authentication exceptions narrowly scoped. In particular,
-        // /api/auth/me must reach this middleware so it can populate the
-        // authenticated user context consumed by BaseController. Branding is
-        // the intentional exception: its read-only child routes are required
-        // before a user has a session (login copy, notices, and logo files).
-        return skipEndpoints.Any(endpoint => string.Equals(path, endpoint, StringComparison.OrdinalIgnoreCase))
-            || path.StartsWith("/api/branding/", StringComparison.OrdinalIgnoreCase);
+        var route = path?.TrimEnd('/').ToLowerInvariant();
+        if (HttpMethods.IsPost(method))
+            return route is "/api/auth/login" or "/api/auth/google" or "/api/auth/google/callback";
+        return (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)) && route is
+            ("/health" or "/api/test" or "/api/googlecalendar/callback" or "/api/branding/login-page"
+             or "/api/branding/header" or "/api/branding/system-notice" or "/api/branding/logo/login" or "/api/branding/logo/header");
     }
 
     private bool IsDocumentEndpoint(string path) => path.StartsWith("/api/documents", StringComparison.OrdinalIgnoreCase);
@@ -330,7 +304,7 @@ public class RBACMiddleware
             : isFolder ? AccessOverrideActions.Read : AccessOverrideActions.FileRead,
         "POST" => path.EndsWith("/submit", StringComparison.OrdinalIgnoreCase) ? AccessOverrideActions.SubmitForApproval
             : path.EndsWith("/force-unlock", StringComparison.OrdinalIgnoreCase) ? AccessOverrideActions.Unlock
-            : path.EndsWith("/extract-updated-doc-id", StringComparison.OrdinalIgnoreCase) ? AccessOverrideActions.UploadUpdatedFile
+            : (path.EndsWith("/extract-updated-doc-id", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/revert", StringComparison.OrdinalIgnoreCase)) ? AccessOverrideActions.UploadUpdatedFile
             : path.EndsWith("/upload", StringComparison.OrdinalIgnoreCase) ? (isFirstVersionUpload ? AccessOverrideActions.Write : AccessOverrideActions.UploadUpdatedFile)
             : AccessOverrideActions.Write,
         // Real bug found live: PUT /api/documents/{id} is the one generic

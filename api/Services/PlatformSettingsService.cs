@@ -51,7 +51,7 @@ public static class PlatformSettingKeys
 public static class PasswordPolicy
 {
     // Applied wherever a new password is set (create user, reset password,
-    // set-initial-password) — gated on the Security -> "Require Strong
+    // host administrator bootstrap) — gated on the Security -> "Require Strong
     // Passwords" toggle so an admin who turns it off keeps the plain 8-char
     // minimum every account has always required, nothing more.
     public static string? Validate(string password, SecuritySettings security)

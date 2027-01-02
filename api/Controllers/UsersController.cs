@@ -2,6 +2,7 @@ using DMS.Api.Data;
 using DMS.Api.Models;
 using DMS.Api.Services;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 using static DMS.Api.Services.AuditActions;
 
@@ -9,8 +10,25 @@ namespace DMS.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class UsersController(DmsContext context, AuditService auditService, EmailService emailService, GoogleDirectoryUserSyncService googleDirectoryUserSyncService, IConfiguration configuration, ILogger<UsersController> logger) : BaseController
+public class UsersController(DmsContext context, AuditService auditService, EmailService emailService, GoogleDirectoryUserSyncService googleDirectoryUserSyncService, IConfiguration configuration, ILogger<UsersController> logger) : BaseController, IAsyncActionFilter
 {
+    // Apply the same policy to single-user changes, bulk imports and future writes.
+    [NonAction]
+    public async Task OnActionExecutionAsync(ActionExecutingContext action, ActionExecutionDelegate next)
+    {
+        var method = action.HttpContext.Request.Method;
+        if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method))
+        {
+            var role = GetCurrentUser().Role;
+            if (role == null || !await context.PageAccessRoles.AnyAsync(r => r.Role == role && r.BypassFolderPermissions))
+            {
+                action.Result = StatusCode(403, new { success = false, error = "Full Access is required to manage user accounts." });
+                return;
+            }
+        }
+        await next();
+    }
+
     [HttpGet("google-directory-sync/status")]
     public async Task<ActionResult<object>> GetGoogleDirectorySyncStatus()
     {
@@ -175,6 +193,10 @@ public class UsersController(DmsContext context, AuditService auditService, Emai
             if (user == null)
                 return NotFound(new { success = false, error = "User not found" });
 
+            var actor = GetCurrentUserId();
+            if (actor != id && (await GetPageAccessRoleAsync(context, actor))?.BypassFolderPermissions != true)
+                return Ok(new { success = true, data = new { user.UserId, user.Email, user.FullName, user.AvatarUrl, user.Department } });
+
             var permissions = await context.FolderPermissions
                 .Where(p => p.UserId == id)
                 .Select(p => new { p.PermissionId, p.FolderId, p.Role, p.GrantedAt })
@@ -265,13 +287,7 @@ public class UsersController(DmsContext context, AuditService auditService, Emai
 
             logger.LogInformation("Created user {UserId} with email {Email}", user.UserId, user.Email);
 
-            // Per explicit request, a newly created local account (one given
-            // a real password here, as opposed to an SSO-only account with
-            // none) gets a real branded welcome email with their login
-            // credentials — same shared template every other DMS email
-            // uses. Best-effort: a missing/unconfigured mailer must never
-            // fail account creation itself, only skip the notification (see
-            // EmailService.SendAsync's own no-op-on-unconfigured behavior).
+            // Local account notifications contain only sign-in instructions.
             if (!string.IsNullOrEmpty(req.Password))
             {
                 try
@@ -279,19 +295,18 @@ public class UsersController(DmsContext context, AuditService auditService, Emai
                     var portalUrl = (configuration["Google:FrontendRedirectUrl"] ?? "http://localhost:5174/").TrimEnd('/');
                     var bodyHtml = $"""
                         <p style="margin:0 0 16px;font-size:14px;color:#26334d;">Hello <strong>{System.Net.WebUtility.HtmlEncode(user.FullName)}</strong>,</p>
-                        <p style="margin:0 0 20px;font-size:14px;color:#26334d;">Your account on <strong>DMS - Si-Ware Systems</strong> has been created. You can now log in using the credentials below.</p>
+                        <p style="margin:0 0 20px;font-size:14px;color:#26334d;">Your account on <strong>DMS - Si-Ware Systems</strong> has been created. Contact your administrator through your usual secure channel to obtain your initial password.</p>
                         <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px;font-size:14px;color:#26334d;">
                           <tr><td style="padding:4px 12px 4px 0;color:#718198;">Portal URL</td><td><a href="{portalUrl}" style="color:#3f8bca;">{portalUrl}</a></td></tr>
                           <tr><td style="padding:4px 12px 4px 0;color:#718198;">Email</td><td>{System.Net.WebUtility.HtmlEncode(user.Email)}</td></tr>
-                          <tr><td style="padding:4px 12px 4px 0;color:#718198;">Password</td><td>{System.Net.WebUtility.HtmlEncode(req.Password)}</td></tr>
                         </table>
                         <a href="{portalUrl}" style="display:inline-block;background:#002E5C;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:10px 20px;border-radius:4px;margin-bottom:16px;">
                           Sign In to Portal
                         </a>
                         <p style="margin:16px 0 0;font-size:13px;color:#b96a08;">⚠ Please change your password after your first login. Keep your credentials confidential and do not share them with anyone.</p>
                         """;
-                    var html = EmailService.BuildBrandedHtml("Your Account Credentials", "#002E5C", bodyHtml);
-                    await emailService.SendAsync(user.Email, "DMS - Your Account Credentials", html,
+                    var html = EmailService.BuildBrandedHtml("Welcome to Si-Ware DMS", "#002E5C", bodyHtml);
+                    await emailService.SendAsync(user.Email, "Welcome to Si-Ware DMS", html,
                         new EmailDeliveryAudit(currentUserId, "account_welcome", user.UserId, user.UserId));
                 }
                 catch (Exception ex)
@@ -335,9 +350,6 @@ public class UsersController(DmsContext context, AuditService auditService, Emai
     {
         try
         {
-            var forbidden = await RequireAdminPanelAccessAsync();
-            if (forbidden != null) return forbidden;
-
             if (file == null || file.Length == 0)
                 return BadRequest(new { success = false, error = "File is required" });
 
@@ -382,6 +394,8 @@ public class UsersController(DmsContext context, AuditService auditService, Emai
 
                 if (existingUsers.TryGetValue(email, out var existing))
                 {
+                    if (existing.UserId == GetCurrentUserId() && role != null && role != existing.Role)
+                        return BadRequest(new { success = false, error = "You cannot change your own role" });
                     if (!string.IsNullOrEmpty(fullName)) existing.FullName = fullName;
                     if (department != null) existing.Department = department;
                     if (!string.IsNullOrEmpty(access) && role != null) existing.Role = role;
@@ -417,14 +431,6 @@ public class UsersController(DmsContext context, AuditService auditService, Emai
             logger.LogError(ex, "Error importing users from CSV");
             return StatusCode(500, new { success = false, error = ex.Message });
         }
-    }
-
-    private async Task<ActionResult<object>?> RequireAdminPanelAccessAsync()
-    {
-        var pageAccessRole = await GetPageAccessRoleAsync(context, GetCurrentUserId());
-        if (pageAccessRole?.CanViewAdminPanel != true)
-            return StatusCode(StatusCodes.Status403Forbidden, new { success = false, error = "You don't have permission to manage users" });
-        return null;
     }
 
     private static string? CleanDepartment(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim()[..Math.Min(value.Trim().Length, 160)];
@@ -621,6 +627,9 @@ public class UsersController(DmsContext context, AuditService auditService, Emai
             var user = await context.Users.FirstOrDefaultAsync(u => u.UserId == id);
             if (user == null)
                 return NotFound(new { success = false, error = "User not found" });
+
+            if (!AuthController.AllowsLocalPassword(user))
+                return BadRequest(new { success = false, error = "This account uses Google sign-in." });
 
             user.PasswordHash = PasswordHasher.Hash(req.NewPassword);
             user.UpdatedAt = DateTime.UtcNow;

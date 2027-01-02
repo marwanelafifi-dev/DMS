@@ -10,6 +10,7 @@ using static DMS.Api.Services.AuditActions;
 namespace DMS.Api.Controllers;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/auth")]
 public class AuthController(DmsContext context, JwtTokenService jwtTokenService, AuditService auditService, IConfiguration configuration, UserGoogleCalendarService calendarService, ILogger<AuthController> logger) : BaseController
 {
@@ -17,12 +18,12 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
     // server-side (never trust the client) against the verified token's email.
     private const string AllowedGoogleDomain = "si-ware.com";
 
-    // The seeded local admin account (see infra/db/init/003_dev_seed_admin.sql)
-    // — deliberately excluded from the auto-convert-to-Google-on-first-login
-    // behavior below, per explicit instruction, so there's always a guaranteed
-    // local-password fallback into the app even if every real user's account
-    // migrates to Google-only.
-    private static readonly Guid DevSystemAdminId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    internal static bool IsWorkspaceIdentity(bool verified, string email, string? hostedDomain) =>
+        verified && string.Equals(hostedDomain, AllowedGoogleDomain, StringComparison.OrdinalIgnoreCase)
+        && email.EndsWith($"@{AllowedGoogleDomain}", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool AllowsLocalPassword(DmsUser user) =>
+        user.UserId == AdminBootstrap.UserId || string.IsNullOrEmpty(user.SsoSubject);
 
     // Must match TOKEN_STORAGE_KEY in web/src/utils/api.ts — this is the
     // localStorage key the SPA reads its bearer token from on every request.
@@ -39,9 +40,15 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
             if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
                 return BadRequest(new { success = false, error = "Email and password are required" });
 
-            var user = await context.Users.FirstOrDefaultAsync(u => u.Email == req.Email.ToLower().Trim());
+            var email = req.Email.Trim().ToLowerInvariant();
+            if (!await PasswordLoginLimit.AllowAsync(context, email, HttpContext.Connection.RemoteIpAddress?.ToString() ?? "local"))
+            {
+                Response.Headers.RetryAfter = "300";
+                return StatusCode(StatusCodes.Status429TooManyRequests, new { success = false, error = "Too many sign-in attempts. Try again in five minutes." });
+            }
+            var user = await context.Users.FirstOrDefaultAsync(u => u.Email == email);
 
-            if (user == null || string.IsNullOrEmpty(user.PasswordHash) || !PasswordHasher.Verify(req.Password, user.PasswordHash))
+            if (user == null || !AllowsLocalPassword(user) || string.IsNullOrEmpty(user.PasswordHash) || !PasswordHasher.Verify(req.Password, user.PasswordHash))
             {
                 logger.LogWarning("Failed login attempt for {Email}", req.Email);
                 return Unauthorized(new { success = false, error = "Invalid email or password" });
@@ -49,6 +56,10 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
 
             if (!user.IsActive)
                 return Unauthorized(new { success = false, error = "This account has been deactivated" });
+
+            var policy = await PlatformSettingsService.LoadSecurityAsync(context);
+            if (policy.PasswordExpiry && JwtTokenService.PasswordExpired(user.PasswordChangedAt, DateTime.UtcNow))
+                return Unauthorized(new { success = false, error = "Password expired. Contact your DMS administrator to reset it." });
 
             var maintenanceBlock = await GetMaintenanceBlockMessageAsync(user);
             if (maintenanceBlock != null)
@@ -59,7 +70,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
             user.LastHeartbeatAt = now;
             await context.SaveChangesAsync();
 
-            var token = jwtTokenService.GenerateToken(user, await GetSessionTimeoutMinutesAsync());
+            var token = await jwtTokenService.IssueAsync(context, user, localPassword: true);
 
             await auditService.LogAsync(user.UserId, USER_LOGIN, new { user.UserId, user.Email, LoggedInAt = now });
             await TriggerCalendarSyncIfEnabledAsync(user.UserId);
@@ -77,18 +88,8 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         catch (Exception ex)
         {
             logger.LogError(ex, "Error during login");
-            return StatusCode(500, new { success = false, error = ex.Message });
+            return StatusCode(500, new { success = false, error = "The authentication request could not be completed." });
         }
-    }
-
-    // Fired on every successful login (local + both Google paths) when a Full
-    // Access admin has turned on the "sync on login" app setting — best-effort,
-    // never allowed to fail the login itself (a stale/expired refresh token or
-    // Google outage shouldn't lock anyone out of the app).
-    private async Task<int> GetSessionTimeoutMinutesAsync()
-    {
-        var security = await PlatformSettingsService.LoadSecurityAsync(context);
-        return security.SessionTimeoutHours * 60;
     }
 
     // While Maintenance Mode is on, only a Full Access role may log in —
@@ -127,45 +128,6 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         }
     }
 
-    // POST /api/auth/set-initial-password — sets a password for an account that has
-    // never had one (e.g. the SQL-seeded admin, or a Google-SSO account adding local
-    // login for the first time). Deliberately unauthenticated so there's a way to
-    // bootstrap the very first login, but self-closing: once PasswordHash is set,
-    // this always 400s for that account and PUT /api/users/{id}/reset-password (which
-    // requires being logged in) is the only way to change it after that.
-    [HttpPost("set-initial-password")]
-    public async Task<ActionResult<object>> SetInitialPassword([FromBody] LoginRequest req)
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.Password))
-                return BadRequest(new { success = false, error = "Email and password are required" });
-
-            var user = await context.Users.FirstOrDefaultAsync(u => u.Email == req.Email.ToLower().Trim());
-            if (user == null)
-                return NotFound(new { success = false, error = "No account with that email" });
-
-            if (!string.IsNullOrEmpty(user.PasswordHash))
-                return BadRequest(new { success = false, error = "This account already has a password set — use the reset-password flow instead" });
-
-            var passwordError = PasswordPolicy.Validate(req.Password, await PlatformSettingsService.LoadSecurityAsync(context));
-            if (passwordError != null)
-                return BadRequest(new { success = false, error = passwordError });
-
-            user.PasswordHash = PasswordHasher.Hash(req.Password);
-            user.UpdatedAt = DateTime.UtcNow;
-            await context.SaveChangesAsync();
-
-            logger.LogInformation("Initial password set for {Email}", user.Email);
-            return Ok(new { success = true });
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error setting initial password");
-            return StatusCode(500, new { success = false, error = ex.Message });
-        }
-    }
-
     // POST /api/auth/google — Google Identity Services login for the JS
     // popup flow: the frontend renders Google's own Sign-In button, gets an
     // ID token back via a JS callback, and posts it here as JSON.
@@ -185,7 +147,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
             if (maintenanceBlock != null)
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new { success = false, error = maintenanceBlock });
 
-            var token = jwtTokenService.GenerateToken(user, await GetSessionTimeoutMinutesAsync());
+            var token = await jwtTokenService.IssueAsync(context, user, localPassword: false);
             return Ok(new
             {
                 success = true,
@@ -199,7 +161,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         catch (Exception ex)
         {
             logger.LogError(ex, "Error during Google login");
-            return StatusCode(500, new { success = false, error = ex.Message });
+            return StatusCode(500, new { success = false, error = "The authentication request could not be completed." });
         }
     }
 
@@ -230,29 +192,39 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         if (string.IsNullOrWhiteSpace(credential))
             return Redirect(errorPath);
 
-        var (success, error, user) = await VerifyGoogleIdTokenAndUpsertUserAsync(credential);
-        if (!success || user == null)
+        try
         {
-            logger.LogWarning("Google sign-in callback failed: {Error}", error);
-            return Redirect($"{errorPath}&reason={Uri.EscapeDataString(error ?? "unknown")}");
+            var (success, error, user) = await VerifyGoogleIdTokenAndUpsertUserAsync(credential);
+            if (!success || user == null)
+            {
+                logger.LogWarning("Google sign-in callback failed: {Error}", error);
+                return Redirect($"{errorPath}&reason={Uri.EscapeDataString(error ?? "unknown")}");
+            }
+
+            var maintenanceBlock = await GetMaintenanceBlockMessageAsync(user);
+            if (maintenanceBlock != null)
+                return Redirect($"{errorPath}&reason={Uri.EscapeDataString(maintenanceBlock)}");
+
+            var token = await jwtTokenService.IssueAsync(context, user, localPassword: false);
+            var html = $$"""
+                <!doctype html>
+                <html><head><meta charset="utf-8"><title>Signing in…</title></head>
+                <body>
+                <script>
+                  localStorage.setItem({{JsonSerializer.Serialize(SessionTokenStorageKey)}}, {{JsonSerializer.Serialize(token)}});
+                  window.location.replace("/");
+                </script>
+                </body></html>
+                """;
+            return Content(html, "text/html");
         }
-
-        var maintenanceBlock = await GetMaintenanceBlockMessageAsync(user);
-        if (maintenanceBlock != null)
-            return Redirect($"{errorPath}&reason={Uri.EscapeDataString(maintenanceBlock)}");
-
-        var token = jwtTokenService.GenerateToken(user, await GetSessionTimeoutMinutesAsync());
-        var html = $$"""
-            <!doctype html>
-            <html><head><meta charset="utf-8"><title>Signing in…</title></head>
-            <body>
-            <script>
-              localStorage.setItem({{JsonSerializer.Serialize(SessionTokenStorageKey)}}, {{JsonSerializer.Serialize(token)}});
-              window.location.replace("/");
-            </script>
-            </body></html>
-            """;
-        return Content(html, "text/html");
+        catch (Exception ex) when (!HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            var reference = HttpContext.TraceIdentifier;
+            logger.LogError(ex, "Google sign-in callback failed unexpectedly. Reference {Reference}", reference);
+            var reason = $"DMS couldn't complete Google sign-in. Try again. If this continues, contact IT with reference {reference}.";
+            return Redirect($"{errorPath}&reason={Uri.EscapeDataString(reason)}");
+        }
     }
 
     // Verifies a Google ID token against Google's own keys (never trust the
@@ -280,7 +252,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         }
 
         var email = payload.Email?.ToLowerInvariant().Trim() ?? "";
-        var isAllowedDomain = payload.EmailVerified && email.EndsWith($"@{AllowedGoogleDomain}", StringComparison.Ordinal);
+        var isAllowedDomain = IsWorkspaceIdentity(payload.EmailVerified, email, payload.HostedDomain);
         if (!isAllowedDomain)
         {
             logger.LogWarning("Rejected Google sign-in for {Email} (domain not allowed)", email);
@@ -299,10 +271,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
                 FullName = string.IsNullOrWhiteSpace(payload.Name) ? email : payload.Name,
                 SsoSubject = payload.Subject,
                 AvatarUrl = payload.Picture,
-                // Google sign-in may create an account without an admin
-                // pre-provisioning it. Give it the standard page-access role;
-                // folder/file access remains governed by folder grants.
-                Role = "User",
+                Role = await context.GetNewGoogleAccountRoleAsync(),
                 IsActive = true,
                 CreatedAt = now,
             };
@@ -313,6 +282,8 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         {
             if (!user.IsActive)
                 return (false, "This account has been deactivated", null);
+            if (!string.IsNullOrEmpty(user.SsoSubject) && user.SsoSubject != payload.Subject)
+                return (false, "This Google identity does not match the linked DMS account. Contact IT.", null);
             if (string.IsNullOrEmpty(user.SsoSubject))
             {
                 user.SsoSubject = payload.Subject;
@@ -326,7 +297,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
                 // conversion step or account downtime beforehand — except the
                 // seeded System Admin account, which always keeps its local
                 // password regardless of whether it's ever used with Google.
-                if (user.PasswordHash != null && user.UserId != DevSystemAdminId)
+                if (user.PasswordHash != null && user.UserId != AdminBootstrap.UserId)
                 {
                     user.PasswordHash = null;
                     await auditService.LogAsync(user.UserId, USER_CONVERTED_TO_GOOGLE, new { user.UserId, user.Email });
@@ -346,6 +317,20 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         await TriggerCalendarSyncIfEnabledAsync(user.UserId);
 
         return (true, null, user);
+    }
+
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout()
+    {
+        if (HttpContext.Items[typeof(JwtTokenService.ValidatedSession)] is not JwtTokenService.ValidatedSession session)
+            return Unauthorized();
+        await context.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public.dms_revoked_sessions(session_id, expires_at) VALUES ({session.SessionId}, {session.ExpiresAt})
+            ON CONFLICT DO NOTHING
+            """);
+        var cutoff = DateTime.UtcNow.AddMinutes(-1);
+        await context.RevokedSessions.Where(s => s.ExpiresAt < cutoff).ExecuteDeleteAsync();
+        return NoContent();
     }
 
     // GET /api/auth/me — resolve the current session's user (app bootstrap on reload).
@@ -368,7 +353,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         catch (Exception ex)
         {
             logger.LogError(ex, "Error resolving current session");
-            return StatusCode(500, new { success = false, error = ex.Message });
+            return StatusCode(500, new { success = false, error = "The authentication request could not be completed." });
         }
     }
 
@@ -392,7 +377,7 @@ public class AuthController(DmsContext context, JwtTokenService jwtTokenService,
         catch (Exception ex)
         {
             logger.LogError(ex, "Error recording heartbeat");
-            return StatusCode(500, new { success = false, error = ex.Message });
+            return StatusCode(500, new { success = false, error = "The authentication request could not be completed." });
         }
     }
 }

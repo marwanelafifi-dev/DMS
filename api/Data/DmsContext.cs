@@ -8,11 +8,18 @@ public class DmsContext : DbContext
 {
     public DmsContext(DbContextOptions<DmsContext> options) : base(options) { }
 
+    // Administrators can rename the built-in User role. A null role is DMS's
+    // "No Access (assign later)" option when that default is unavailable.
+    public Task<string?> GetNewGoogleAccountRoleAsync(CancellationToken cancellationToken = default) =>
+        PageAccessRoles.Where(role => role.IsBuiltIn && !role.BypassFolderPermissions && role.Role == "User")
+            .Select(role => role.Role).SingleOrDefaultAsync(cancellationToken);
+
     public DbSet<DmsChangeRequest> ChangeRequests => Set<DmsChangeRequest>();
     public DbSet<ChangeDepartmentHead> ChangeDepartmentHeads => Set<ChangeDepartmentHead>();
     public DbSet<ChangeReview> ChangeReviews => Set<ChangeReview>();
     public DbSet<ChangeAttachment> ChangeAttachments => Set<ChangeAttachment>();
     public DbSet<ChangePcar> ChangePcars => Set<ChangePcar>();
+    public DbSet<DmsRevokedSession> RevokedSessions => Set<DmsRevokedSession>();
     public DbSet<DmsUser> Users => Set<DmsUser>();
     public DbSet<DmsFolder> Folders => Set<DmsFolder>();
     public DbSet<DmsFolderPermission> FolderPermissions => Set<DmsFolderPermission>();
@@ -122,6 +129,7 @@ public class DmsContext : DbContext
         modelBuilder.Entity<DmsAuditRecord>().Property(r => r.UpdatedAt).IsConcurrencyToken();
 
         // === PRIMARY KEYS & TABLE NAMES (explicit configuration) ===
+        modelBuilder.Entity<DmsRevokedSession>().ToTable("dms_revoked_sessions").HasKey(s => s.SessionId);
         modelBuilder.Entity<DmsUser>().ToTable("dms_users").HasKey(u => u.UserId);
         modelBuilder.Entity<DmsFolder>().ToTable("dms_folders").HasKey(f => f.FolderId);
         modelBuilder.Entity<DmsFolderPermission>().ToTable("dms_folder_permissions").HasKey(fp => fp.PermissionId);
@@ -623,6 +631,8 @@ public class DmsContext : DbContext
         //     .OnDelete(DeleteBehavior.Cascade);
 
         // === INDEXES ===
+        modelBuilder.Entity<DmsUser>().Property(u => u.CredentialVersion).ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
+        modelBuilder.Entity<DmsUser>().Property(u => u.PasswordChangedAt).ValueGeneratedOnAddOrUpdate();
         modelBuilder.Entity<DmsUser>(e => e.HasIndex(u => u.Email).IsUnique());
         modelBuilder.Entity<DmsUser>(e => e.HasIndex(u => u.SsoSubject));
 

@@ -11,7 +11,7 @@ using static DMS.Api.Services.AuditActions;
 
 namespace DMS.Api.Controllers;
 
-// Backs the Admin Panel's Database page — export/restore of everything this
+// Backs the Admin Panel's Database page — export of everything this
 // app stores in Postgres (users, folders, documents metadata, tasks,
 // approvals, notifications, settings, ...). Deliberately data-only: the
 // schema itself is owned by infra/db/init/*.sql, not by this backup.
@@ -68,7 +68,7 @@ public class DatabaseBackupController(
     public async Task<ActionResult<object>> GetStatus()
     {
         var setting = await context.AppSettings.FindAsync(LastBackupSettingKey);
-        return Ok(new { success = true, data = new { lastBackupAt = setting?.Value } });
+        return Ok(new { success = true, data = new { lastBackupAt = setting?.Value, backupDownloadsEnabled = BackupDownloadsEnabled } });
     }
 
     // GET /api/database-backup/export — shells out to pg_dump for a
@@ -80,6 +80,7 @@ public class DatabaseBackupController(
     [HttpGet("export")]
     public async Task<IActionResult> Export()
     {
+        if (!BackupDownloadsEnabled) return StatusCode(403, new { error = "Full backup downloads are disabled by the server operator." });
         if (!await IsAdminAsync())
             return StatusCode(403, new { success = false, error = "Only a Full Access role can export a backup" });
 
@@ -228,106 +229,19 @@ public class DatabaseBackupController(
         }
     }
 
-    // POST /api/database-backup/restore — TRUNCATEs every table in the
-    // "public" schema, then replays the uploaded dump's INSERT statements,
-    // all inside one transaction (rolled back whole on any failure, so a
-    // malformed file can't leave the database half-wiped). This is
-    // destructive by design — the frontend requires an explicit confirmation
-    // before calling it.
-    [HttpPost("restore")]
-    public async Task<ActionResult<object>> Restore(IFormFile file)
-    {
-        if (!await IsAdminAsync())
-            return StatusCode(403, new { success = false, error = "Only a Full Access role can restore a backup" });
-
-        if (file == null || file.Length == 0)
-            return BadRequest(new { success = false, error = "Backup file is required" });
-
-        if (!file.FileName.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(new { success = false, error = "Only .sql backup files (from Download Backup) are supported" });
-
-        string rawContent;
-        using (var reader = new StreamReader(file.OpenReadStream()))
-            rawContent = await reader.ReadToEndAsync();
-
-        if (string.IsNullOrWhiteSpace(rawContent))
-            return BadRequest(new { success = false, error = "Backup file is empty" });
-
-        // pg_dump 16+ brackets its output with \restrict/\unrestrict — these
-        // are psql-only meta-commands (not real SQL), meaningless/invalid
-        // when executed directly through Npgsql, so strip any backslash
-        // command line before running the rest as plain SQL.
-        var sqlContent = string.Join('\n', rawContent
-            .Split('\n')
-            .Where(line => !line.TrimStart().StartsWith('\\')));
-
-        try
-        {
-            var connectionString = configuration.GetConnectionString("Default");
-            await using var conn = new NpgsqlConnection(connectionString);
-            await conn.OpenAsync();
-
-            var tableNames = new List<string>();
-            await using (var listCmd = new NpgsqlCommand("SELECT tablename FROM pg_tables WHERE schemaname = 'public'", conn))
-            await using (var listReader = await listCmd.ExecuteReaderAsync())
-            {
-                while (await listReader.ReadAsync())
-                    tableNames.Add(listReader.GetString(0));
-            }
-
-            if (tableNames.Count == 0)
-                return StatusCode(500, new { success = false, error = "No tables found to restore into" });
-
-            await using var transaction = await conn.BeginTransactionAsync();
-            try
-            {
-                // Several tables have circular FK pairs (e.g. dms_documents.current_version_id
-                // <-> dms_document_versions.document_id) that no single INSERT order can
-                // satisfy. Switching to "replica" mode for this session skips FK/trigger
-                // enforcement while loading (same mechanism logical replication uses), then
-                // reverts before commit so the constraints are back in force for every
-                // future request.
-                await using (var replicaCmd = new NpgsqlCommand("SET session_replication_role = replica;", conn, transaction))
-                    await replicaCmd.ExecuteNonQueryAsync();
-
-                var quotedTables = string.Join(", ", tableNames.Select(t => $"\"{t}\""));
-                await using (var truncateCmd = new NpgsqlCommand($"TRUNCATE TABLE {quotedTables} RESTART IDENTITY CASCADE;", conn, transaction))
-                    await truncateCmd.ExecuteNonQueryAsync();
-
-                await using (var restoreCmd = new NpgsqlCommand(sqlContent, conn, transaction))
-                    await restoreCmd.ExecuteNonQueryAsync();
-
-                await using (var replicaResetCmd = new NpgsqlCommand("SET session_replication_role = DEFAULT;", conn, transaction))
-                    await replicaResetCmd.ExecuteNonQueryAsync();
-
-                await transaction.CommitAsync();
-            }
-            catch (Exception ex)
-            {
-                await transaction.RollbackAsync();
-                logger.LogError(ex, "Database restore failed — rolled back");
-                return StatusCode(500, new { success = false, error = $"Restore failed and was rolled back, no data was changed: {ex.Message}" });
-            }
-
-            var userId = GetCurrentUserId();
-            await auditService.LogAsync(userId, DATABASE_BACKUP_RESTORED, new { file.FileName, SizeBytes = file.Length });
-            logger.LogWarning("Database restored from backup {FileName} by {UserId}", file.FileName, userId);
-
-            return Ok(new { success = true, message = "Database restored from backup. Some pages may need a refresh." });
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error restoring database backup");
-            return StatusCode(500, new { success = false, error = ex.Message });
-        }
-    }
-
     // GET /api/database-backup/clear-options — every clearable group with a
     // live row count, so the admin sees exactly how much each button removes
     // before pressing it.
+    private bool BackupDownloadsEnabled => configuration.GetValue<bool>("Recovery:AllowBackupDownloads");
+    private bool BulkClearEnabled => configuration.GetValue<bool>("Recovery:AllowBulkClear");
+
     [HttpGet("clear-options")]
     public async Task<ActionResult<object>> GetClearOptions()
     {
+        if (!BulkClearEnabled)
+            return Ok(new { success = true, data = Array.Empty<object>(), bulkClearEnabled = false });
+        if (!await IsAdminAsync())
+            return StatusCode(403, new { success = false, error = "Full Access is required to view clear options." });
         try
         {
             var connectionString = configuration.GetConnectionString("Default");
@@ -341,7 +255,7 @@ public class DatabaseBackupController(
                 result.Add(new { group.Key, group.Label, group.Description, RecordCount = total });
             }
 
-            return Ok(new { success = true, data = result });
+            return Ok(new { success = true, data = result, bulkClearEnabled = true });
         }
         catch (Exception ex)
         {
@@ -440,6 +354,8 @@ public class DatabaseBackupController(
     [HttpPost("clear/{key}")]
     public async Task<ActionResult<object>> ClearGroup(string key)
     {
+        if (!BulkClearEnabled)
+            return StatusCode(403, new { success = false, error = "Bulk clearing is disabled by the server administrator." });
         if (!await IsAdminAsync())
             return StatusCode(403, new { success = false, error = "Only a Full Access role can clear data" });
 
@@ -474,6 +390,8 @@ public class DatabaseBackupController(
     [HttpPost("clear-all")]
     public async Task<ActionResult<object>> ClearAll()
     {
+        if (!BulkClearEnabled)
+            return StatusCode(403, new { success = false, error = "Bulk clearing is disabled by the server administrator." });
         if (!await IsAdminAsync())
             return StatusCode(403, new { success = false, error = "Only a Full Access role can clear data" });
 
@@ -503,7 +421,8 @@ public class DatabaseBackupController(
     {
         try
         {
-            var config = await scheduledBackupService.LoadConfigAsync();
+            if (!await IsAdminAsync()) return StatusCode(403);
+            var config = RedactSchedule(await scheduledBackupService.LoadConfigAsync());
             var generalSettings = await PlatformSettingsService.LoadGeneralAsync(context);
             var objectKeys = await minioService.ListAsync(ScheduledBackupKeys.ObjectPrefix);
 
@@ -526,6 +445,7 @@ public class DatabaseBackupController(
                 data = new
                 {
                     config,
+                    backupDownloadsEnabled = BackupDownloadsEnabled,
                     scheduleTimeZone = generalSettings.Timezone,
                     files,
                     lastBackup = files.FirstOrDefault(),
@@ -538,6 +458,9 @@ public class DatabaseBackupController(
             return StatusCode(500, new { success = false, error = ex.Message });
         }
     }
+
+    internal static ScheduledBackupConfig RedactSchedule(ScheduledBackupConfig config) =>
+        config.NetworkShare is { } share ? config with { NetworkShare = share with { Password = null } } : config;
 
     [HttpPut("schedule")]
     public async Task<ActionResult<object>> UpdateSchedule([FromBody] ScheduledBackupConfig req)
@@ -555,6 +478,12 @@ public class DatabaseBackupController(
         if (req.KeepLastN < 0 || req.LocalKeepLastN < 0)
             return BadRequest(new { success = false, error = "Archive retention counts cannot be negative" });
 
+        var (stored, current) = await scheduledBackupService.LoadEditSnapshotAsync();
+        if (ScheduledBackupService.ChangesCopyDestination(current, req) && !configuration.GetValue<bool>("Recovery:AllowBackupDestinationChanges"))
+            return StatusCode(403, new { success = false, error = "The server operator must enable backup destination changes before configuring a new copy destination or account." });
+        try { req = scheduledBackupService.ResolveSubmittedConfig(req, current.NetworkShare); }
+        catch (ArgumentException ex) { return BadRequest(new { success = false, error = ex.Message }); }
+
         var pathError = ScheduledBackupService.ValidateDestinationPath(req.DestinationPath);
         if (pathError != null)
             return BadRequest(new { success = false, error = pathError });
@@ -569,10 +498,11 @@ public class DatabaseBackupController(
                 return BadRequest(new { success = false, error = $"Network share connection failed: {smbError}" });
         }
 
-        await scheduledBackupService.SaveConfigAsync(req, GetCurrentUserId());
-        await auditService.LogAsync(GetCurrentUserId(), APP_SETTING_UPDATED, new { Group = "scheduled_backup_config", req });
+        if (!await scheduledBackupService.SaveConfigAsync(req, GetCurrentUserId(), stored))
+            return Conflict(new { success = false, error = "The backup schedule changed. Reload it and try again." });
+        await auditService.LogAsync(GetCurrentUserId(), APP_SETTING_UPDATED, new { Group = "scheduled_backup_config", req.Enabled, req.Frequencies });
 
-        return Ok(new { success = true, data = req });
+        return Ok(new { success = true, data = RedactSchedule(req) });
     }
 
     // Queue the backup so a multi-gigabyte archive is not tied to the browser
@@ -633,6 +563,7 @@ public class DatabaseBackupController(
     [HttpGet("schedule/files/{fileName}/download")]
     public async Task<IActionResult> DownloadScheduledBackup(string fileName)
     {
+        if (!BackupDownloadsEnabled) return StatusCode(403, new { error = "Full backup downloads are disabled by the server operator." });
         if (!await IsAdminAsync())
             return StatusCode(403, new { success = false, error = "Only a Full Access role can download backups" });
 

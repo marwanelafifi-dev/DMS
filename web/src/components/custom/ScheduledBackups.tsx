@@ -66,6 +66,7 @@ export function ScheduledBackups() {
   const [isRunningNow, setIsRunningNow] = useState(false);
   const [manualJobId, setManualJobId] = useState<string | null>(() => localStorage.getItem('dms-manual-backup-job-id'));
   const [manualJobState, setManualJobState] = useState('Enqueued');
+  const [canDownloadBackup, setCanDownloadBackup] = useState(false);
   const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
   const [scheduleTimeZone, setScheduleTimeZone] = useState('UTC');
 
@@ -75,6 +76,7 @@ export function ScheduledBackups() {
       .then((res) => {
         if (!res.success || !res.data) return;
         const { config, files: fileList, scheduleTimeZone: loadedTimeZone } = res.data;
+        setCanDownloadBackup(res.data.backupDownloadsEnabled === true);
         setEnabled(config.enabled);
         setFrequencies(config.frequencies ?? []);
         setTime(config.time);
@@ -89,7 +91,7 @@ export function ScheduledBackups() {
         setSmbShareName(config.networkShare?.shareName ?? '');
         setSmbDomain(config.networkShare?.domain ?? '');
         setSmbUsername(config.networkShare?.username ?? '');
-        setSmbPassword(config.networkShare?.password ?? '');
+        setSmbPassword('');
         setSmbSubPath(config.networkShare?.subPath ?? '');
         setFiles(fileList ?? []);
         setScheduleTimeZone(loadedTimeZone ?? 'UTC');
@@ -173,6 +175,7 @@ export function ScheduledBackups() {
         },
       });
       if (!res.success) { showError(res.error || 'Failed to save schedule'); return; }
+      setSmbPassword('');
       setHasSeparateLocalRetention(true);
       showSuccess('Backup schedule saved');
     } catch (err: any) {
@@ -322,9 +325,7 @@ export function ScheduledBackups() {
               <p className="font-medium text-[#26334d] dark:text-white">Direct SMB fallback</p>
               <p className="text-xs text-[#94a3b8]">
                 A second copy, written directly to a Windows/AD network share (e.g. <code className="rounded bg-[#f8fafc] px-1 dark:bg-slate-800">\\FSS\IT</code>) using the
-                credentials below — no host-level mount needed. These credentials are stored the same way this app already stores the SMTP
-                password (plain, Admin-Panel-only), not encrypted at rest — a deliberate tradeoff for simpler setup versus the Destination Path
-                option above.
+                credentials below. Leave the password blank to keep the saved credentials for this share and account.
               </p>
             </div>
             <Toggle checked={smbEnabled} onChange={setSmbEnabled} />
@@ -400,7 +401,7 @@ export function ScheduledBackups() {
                     </div>
                     <button
                       onClick={() => handleDownload(file.fileName)}
-                      disabled={downloadingFile === file.fileName}
+                      disabled={!canDownloadBackup || downloadingFile === file.fileName}
                       className="flex-shrink-0 rounded p-2 text-[#52627a] hover:bg-[#f1f5f9] disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
                       title="Download"
                     >

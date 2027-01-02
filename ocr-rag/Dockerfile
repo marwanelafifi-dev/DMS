@@ -28,7 +28,7 @@ RUN docling-tools models download
 
 ENV DOCLING_ARTIFACTS_PATH=/root/.cache/docling/models
 
-COPY main.py ./
+COPY main.py convert_text.py ./
 
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

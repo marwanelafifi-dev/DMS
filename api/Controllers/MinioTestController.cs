@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace DMS.Api.Controllers;
 
 [ApiController]
+[DMS.Api.Middleware.DevelopmentOnly]
 [Route("api/[controller]")]
 public class MinioTestController(MinioService minioService, ILogger<MinioTestController> logger) : ControllerBase
 {

@@ -4,6 +4,22 @@ namespace DMS.Api.Services;
 
 public class BackgroundJobService(CheckoutService checkoutService, ILogger<BackgroundJobService> logger)
 {
+    // Keep one outstanding manual scan of each kind across all API instances.
+    internal static bool EnqueueManualScan(string name, Func<string> enqueue)
+    {
+        using var connection = JobStorage.Current.GetConnection();
+        var key = $"dms:manual-job:{name}";
+        using var gate = connection.AcquireDistributedLock(key, TimeSpan.FromSeconds(5));
+        var entries = connection.GetAllEntriesFromHash(key);
+        if (entries != null && entries.TryGetValue("jobId", out var previous))
+        {
+            var state = connection.GetJobData(previous)?.State;
+            if (state is "Enqueued" or "Processing" or "Scheduled" or "Awaiting") return false;
+        }
+        connection.SetRangeInHash(key, new Dictionary<string, string> { ["jobId"] = enqueue() });
+        return true;
+    }
+
     public async Task RunAutoUnlockCheckoutsAsync()
     {
         try

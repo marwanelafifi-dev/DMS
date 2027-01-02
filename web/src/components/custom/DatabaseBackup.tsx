@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle, Bell, BellRing, Building2, Calendar, CalendarClock, Check, ClipboardCheck, Clock,
   Download, FileWarning, Folder, Info, LogOut, Megaphone, Power, Save, ScrollText,
-  RefreshCw, RotateCcw, ScanText, Settings as SettingsIcon, Trash2, Upload, UsersRound,
+  RefreshCw, RotateCcw, ScanText, Settings as SettingsIcon, Trash2, UsersRound,
 } from 'lucide-react';
 import { Card, CardBody, Button } from '../ui';
 import { apiClient } from '../../utils/api';
@@ -138,18 +138,16 @@ const BACKUP_CONTENTS: { title: string; description: string }[] = [
 
 export function DatabaseBackup() {
   const { showSuccess, showError } = useToast();
+  const [canDownloadBackup, setCanDownloadBackup] = useState(false);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingDocuments, setIsExportingDocuments] = useState(false);
-  const [isRestoring, setIsRestoring] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [recycleItems, setRecycleItems] = useState<Array<{ id: string; type: 'file' | 'folder'; name: string; deletedAt: string; deletedBy?: string | null }>>([]);
   const [restoringItemId, setRestoringItemId] = useState<string | null>(null);
   const [selectedRecycleItemIds, setSelectedRecycleItemIds] = useState<Set<string>>(new Set());
   const [purgeMode, setPurgeMode] = useState<'selected' | 'all' | null>(null);
   const [isPurging, setIsPurging] = useState(false);
   const [evidenceReferences, setEvidenceReferences] = useState<{ name: string; loading: boolean; error?: string; items: Array<{ evidenceLinkId: string; documentId: string; title: string; deletedAt?: string; cycleName?: string; programmeYear: number }> } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [ocrItems, setOcrItems] = useState<Array<{ documentId: string; title: string; fileName: string; isIndexed: boolean }>>([]);
   const [selectedOcrIds, setSelectedOcrIds] = useState<Set<string>>(new Set());
   const [isLoadingOcr, setIsLoadingOcr] = useState(false);
@@ -312,6 +310,7 @@ export function DatabaseBackup() {
       setIsForcingSignOut(false);
     }
   };
+  const [bulkClearEnabled, setBulkClearEnabled] = useState(false);
   const [clearOptions, setClearOptions] = useState<ClearOption[]>([]);
   const [isLoadingClearOptions, setIsLoadingClearOptions] = useState(true);
   const [clearingKey, setClearingKey] = useState<string | null>(null);
@@ -322,7 +321,10 @@ export function DatabaseBackup() {
   const loadClearOptions = () => {
     setIsLoadingClearOptions(true);
     apiClient.getClearDataOptions()
-      .then((res) => { if (res.success) setClearOptions(res.data || []); })
+      .then((res) => {
+        setBulkClearEnabled(res.success && res.bulkClearEnabled === true);
+        if (res.success) setClearOptions(res.data || []);
+      })
       .catch(() => showError('Failed to load clear-data options'))
       .finally(() => setIsLoadingClearOptions(false));
   };
@@ -366,7 +368,7 @@ export function DatabaseBackup() {
 
   const loadStatus = () => {
     apiClient.getDatabaseBackupStatus()
-      .then((res) => { if (res.success) setLastBackupAt(res.data?.lastBackupAt ?? null); })
+      .then((res) => { if (res.success) { setLastBackupAt(res.data?.lastBackupAt ?? null); setCanDownloadBackup(res.data?.backupDownloadsEnabled === true); } })
       .catch(() => {});
   };
 
@@ -447,31 +449,6 @@ export function DatabaseBackup() {
     }
   };
 
-  const handleChooseFile = (file: File) => {
-    if (!file.name.toLowerCase().endsWith('.sql')) {
-      showError('Only .sql backup files (from Download Backup) are supported');
-      return;
-    }
-    setSelectedFile(file);
-  };
-
-  const handleRestore = async () => {
-    if (!selectedFile) return;
-    if (!window.confirm(`This will overwrite ALL current data with "${selectedFile.name}". This cannot be undone. Continue?`)) return;
-
-    setIsRestoring(true);
-    try {
-      const res = await apiClient.restoreDatabaseBackup(selectedFile);
-      if (!res.success) { showError(res.error || 'Failed to restore backup'); return; }
-      showSuccess(res.message || 'Database restored successfully');
-      setSelectedFile(null);
-    } catch (err: any) {
-      showError(err.response?.data?.error || 'Failed to restore backup');
-    } finally {
-      setIsRestoring(false);
-    }
-  };
-
   return (
     <div className="space-y-5">
       <div>
@@ -540,46 +517,16 @@ export function DatabaseBackup() {
               <Clock className="h-3.5 w-3.5" />
               Last backup: {lastBackupAt ? new Date(lastBackupAt).toLocaleString() : 'Never'}
             </div>
-            <Button variant="primary" className="w-full" onClick={handleExport} disabled={isExporting} leftIcon={<Download className="h-4 w-4" />}>
+            <Button variant="primary" className="w-full" onClick={handleExport} disabled={isExporting || !canDownloadBackup} title={canDownloadBackup ? undefined : "Full backup downloads are disabled by the server operator"} leftIcon={<Download className="h-4 w-4" />}>
               {isExporting ? 'Preparing backup…' : 'Download Backup'}
             </Button>
           </CardBody>
         </Card>
 
         <Card className="overflow-hidden">
-          <div className="flex items-start gap-3 border-b border-[#e2e8f0] px-5 py-4 dark:border-white/10">
-            <div className="rounded bg-[#fff1c9] p-2 text-[#b96a08] dark:bg-amber-900/30 dark:text-amber-300"><Upload className="h-4 w-4" /></div>
-            <div>
-              <h3 className="font-semibold text-[#26334d] dark:text-white">Restore from Backup</h3>
-              <p className="text-sm text-[#718198] dark:text-slate-400">Upload a backup file to restore all data</p>
-            </div>
-          </div>
-          <CardBody className="space-y-4">
-            <div className="flex gap-3 rounded-[6px] border border-[#f4dd9a] bg-[#fff8e6] p-3 text-sm text-[#8a6116] dark:border-amber-900 dark:bg-amber-900/15 dark:text-amber-200">
-              <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-              <p>Restoring will overwrite all current data with the backup. This action cannot be undone. Download a fresh backup before restoring.</p>
-            </div>
-
-            <input ref={fileInputRef} type="file" accept=".sql" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleChooseFile(f); e.target.value = ''; }} />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex w-full flex-col items-center justify-center gap-2 rounded-[6px] border-2 border-dashed border-[#cbd5e3] bg-[#f8fafc] px-4 py-10 text-center transition-colors hover:bg-[#f1f5f9] dark:border-white/10 dark:bg-slate-800/40 dark:hover:bg-slate-800"
-            >
-              <Upload className="h-6 w-6 text-[#94a3b8]" />
-              <p className="text-sm font-medium text-[#26334d] dark:text-white">{selectedFile ? selectedFile.name : 'Click to upload backup file'}</p>
-              <p className="text-xs text-[#94a3b8]">SQL files only (.sql)</p>
-            </button>
-
-            <Button
-              variant="primary"
-              className="w-full !bg-[#c2670c] hover:!bg-[#a5580a]"
-              onClick={handleRestore}
-              disabled={!selectedFile || isRestoring}
-              leftIcon={<Upload className="h-4 w-4" />}
-            >
-              {isRestoring ? 'Restoring…' : selectedFile ? 'Restore from Backup' : 'Select a backup file above'}
-            </Button>
+          <CardBody className="space-y-2">
+            <h3 className="font-semibold text-[#26334d] dark:text-white">Database recovery</h3>
+            <p className="text-sm text-[#718198] dark:text-slate-400">Contact the server administrator to restore a backup. Recovery requires a separate database and verification before switching production.</p>
           </CardBody>
         </Card>
       </div>
@@ -690,6 +637,7 @@ export function DatabaseBackup() {
       {/* Clear Data */}
       <div className="pt-2">
         <h2 className="text-lg font-serif font-bold text-[#c0392b] dark:text-red-400">Clear Data</h2>
+        {!isLoadingClearOptions && !bulkClearEnabled && <p className="text-sm text-slate-600 dark:text-slate-300">Bulk clearing is disabled on this server.</p>}
         <p className="mt-1 text-sm text-[#718198]">Permanently remove data by module — user accounts and roles are never affected</p>
       </div>
 
@@ -722,7 +670,7 @@ export function DatabaseBackup() {
                       size="sm"
                       className="flex-shrink-0 !border-[#f5c2c2] !text-[#c0392b] hover:!bg-[#fdecec] dark:!border-red-900 dark:!text-red-300"
                       onClick={() => setClearGroupConfirm(option)}
-                      disabled={clearingKey === option.key || option.recordCount === 0}
+                      disabled={!bulkClearEnabled || clearingKey === option.key || option.recordCount === 0}
                       leftIcon={<Trash2 className="h-3.5 w-3.5" />}
                     >
                       {clearingKey === option.key ? 'Clearing…' : 'Clear'}
@@ -739,7 +687,7 @@ export function DatabaseBackup() {
         variant="primary"
         className="w-full !bg-[#c0392b] hover:!bg-[#a5301f]"
         onClick={() => setShowClearAllConfirm(true)}
-        disabled={isClearingAll}
+        disabled={!bulkClearEnabled || isClearingAll}
         leftIcon={<Trash2 className="h-4 w-4" />}
       >
         {isClearingAll ? 'Clearing everything…' : 'Clear All Data — Every Module'}

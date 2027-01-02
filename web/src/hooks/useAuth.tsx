@@ -119,6 +119,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = () => {
+    const token = getSessionToken();
+    if (token) void apiClient.logout(token).catch(() => console.warn('Server sign-out could not be confirmed.'));
     stopHeartbeat();
     clearSessionToken();
     setCurrentUserId('');

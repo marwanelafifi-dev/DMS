@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using DMS.Api.Data;
 using DMS.Api.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -86,7 +87,15 @@ public class PlatformSettingsController(DmsContext context, MinioService minioSe
         if (req.SessionTimeoutHours < 1 || req.SessionTimeoutHours > 168)
             return BadRequest(new { success = false, error = "Session timeout must be between 1 and 168 hours" });
 
+        await using var transaction = await context.Database.BeginTransactionAsync();
+        var previous = await PlatformSettingsService.LoadSecurityAsync(context);
         await PlatformSettingsService.SaveAsync(context, PlatformSettingKeys.Security, req, GetCurrentUserId());
+        if (previous.AllowMultipleSessions != req.AllowMultipleSessions)
+        {
+            await context.Database.ExecuteSqlRawAsync(
+                "UPDATE public.dms_users SET credential_version = gen_random_uuid(), active_session_id = NULL");
+        }
+        await transaction.CommitAsync();
         await auditService.LogAsync(GetCurrentUserId(), APP_SETTING_UPDATED, new { Group = "security", req });
         return Ok(new { success = true, data = req });
     }

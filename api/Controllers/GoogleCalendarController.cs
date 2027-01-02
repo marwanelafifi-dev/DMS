@@ -20,9 +20,11 @@ public class GoogleCalendarController(
 
     // GET /api/googlecalendar/connect — returns the Google consent URL to start linking
     [HttpGet("connect")]
-    public ActionResult<object> Connect()
+    public async Task<ActionResult<object>> Connect()
     {
-        var result = calendarService.GetAuthorizationUrl(GetCurrentUserId());
+        var authorization = Request.Headers.Authorization.ToString();
+        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return Unauthorized();
+        var (result, cookie) = await calendarService.BeginLinkAsync(GetCurrentUserId(), authorization[7..].Trim());
         if (!result.Success)
         {
             return result.Error == "NotConfigured"
@@ -30,11 +32,24 @@ public class GoogleCalendarController(
                 : BadRequest(new { success = false, error = result.Message });
         }
 
+        Response.Headers.CacheControl = "no-store";
+        Response.Cookies.Append(LinkCookie, cookie!, LinkCookieOptions());
         return Ok(new { success = true, data = result.Data });
     }
 
+    private const string LinkCookie = "__Host-dms_calendar_link";
+    private static CookieOptions LinkCookieOptions() => new()
+    {
+        HttpOnly = true,
+        Secure = true,
+        SameSite = SameSiteMode.Lax,
+        Path = "/",
+        MaxAge = UserGoogleCalendarService.LinkLifetime,
+        IsEssential = true
+    };
+
     // GET /api/googlecalendar/callback — Google redirects the browser here after consent.
-    // There's no X-User-Id here (the user's browser calls this directly) — identity comes from state.
+    // The service checks the original session and consumes its pending authorization.
     // RBACMiddleware.ShouldSkipAuth specifically exempts this route.
     [HttpGet("callback")]
     public async Task<IActionResult> Callback([FromQuery] string? code, [FromQuery] string? state, [FromQuery] string? error)
@@ -47,7 +62,10 @@ public class GoogleCalendarController(
             return Redirect($"{frontendUrl}?calendarError=denied");
         }
 
-        var result = await calendarService.HandleCallbackAsync(state, code);
+        var cookie = Request.Cookies[LinkCookie];
+        var result = await calendarService.HandleCallbackAsync(state, cookie, code);
+        if (result.Success) Response.Cookies.Delete(LinkCookie, LinkCookieOptions());
+        Response.Headers.CacheControl = "no-store";
         return Redirect(result.Success ? $"{frontendUrl}?calendarConnected=true" : $"{frontendUrl}?calendarError=failed");
     }
 
